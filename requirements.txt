@@ -1,0 +1,34 @@
+# Phase 1 measurement harness + aggregator dependencies.
+# Pinned to capture stable versions for reproducible measurement.
+# See D-032 for pinning rationale; Issue #8 for the closing record.
+#
+# Why exact pins (`==`):
+#   - ruff: rule names and lint behavior change between MINOR versions.
+#     The rubric (methodology.md sec.1) scores 10 pts when `ruff check`
+#     returns zero violations. A different ruff version changes which
+#     violations are reported on the same agent submission, which would
+#     shift the lint-pillar score between iterations even when the code
+#     under test is unchanged. This is the most reproducibility-sensitive
+#     pin in this file.
+#   - psutil: peak_rss_mib in baseline-runs.jsonl comes from psutil's
+#     Process.memory_info().rss. Major-version API changes have shifted
+#     RSS measurements historically; pin to the version that produced
+#     the published numbers.
+#   - pytest / pytest-json-report: rarely break the rubric, but version
+#     stability around fixture and conftest behavior keeps the test
+#     suite (test_baseline_harness.py, test_aggregate_baseline.py) green
+#     across reproducer machines.
+#
+# Cross-platform note: on Linux/macOS, `uv pip install -r` will pull a
+# slightly different transitive set than on Windows (e.g. colorama is
+# Windows-only via pytest). The direct-deps pins below are platform-
+# agnostic; uv resolves transitives per the target platform.
+#
+# Verify post-install: `uv pip freeze` should show these four lines plus
+# transitive deps. If any of the four versions differ, the install picked
+# up something newer than what the rubric was calibrated against.
+
+psutil==7.2.2
+pytest==9.0.3
+pytest-json-report==1.5.0
+ruff==0.15.12

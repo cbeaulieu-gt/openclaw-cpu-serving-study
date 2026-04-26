@@ -7,12 +7,25 @@ docs/perf-logs/baseline-runs.jsonl.
 
 Usage::
 
-    python scripts/baseline.py --session {1,2} [--n N] [--task t1,t2,t3]
-                                [--skip-warmup]
+    python scripts/baseline.py --session SESSION [--n N] [--task t1,t2,t3]
+                                [--skip-warmup] [--iteration LABEL]
 
-    --session  Required. 1 or 2. Labels the session in the perf log.
-               Run --session 1 first, inspect the output, then run
-               --session 2.  The harness does NOT auto-run both.
+    --session    Required. Positive integer. Labels the session in the
+                 perf log.  Sessions 1 and 2 are the canonical Phase 1
+                 baseline sessions (run --session 1 first, inspect, then
+                 run --session 2).  Sessions ≥ 3 are conventionally used
+                 for triage / diagnostic runs whose rows are kept
+                 separate from the canonical baseline rollup.
+                 The harness does NOT auto-run both sessions.
+    --iteration  Iteration label written to each row's ``iteration``
+                 field. Must be one of:
+                   - ``baseline`` (Phase 1 canonical)
+                   - ``iter-N`` where N ≥ 1 (Phase 2+ iterations)
+                   - ``triage-<suffix>`` (triage / one-off diagnostics)
+                   - ``diag-<suffix>`` (general diagnostic runs)
+                 where <suffix> is lowercase letters, digits, and hyphens
+                 (no consecutive hyphens, no trailing hyphen).
+                 Defaults to ``baseline`` for Phase 1 reproducibility.
     --n        Measurement runs per task (default: 3).
     --task     Comma-separated subset of tasks (default: t1,t2,t3).
     --skip-warmup  Skip the 1-run warm-up (debugging only).
@@ -30,6 +43,23 @@ LLAMA_THREADS
 LLAMA_THREADS_BATCH
     Number of threads for prompt eval / batch processing (-tb flag).
     Default: ``8``
+
+LLAMA_MODEL_PATH
+    Path to the GGUF model file llama-server loads.
+    Default: ``I:\\ai\\open-claw-agent-models\\qwen3.5-0.8b-q8_0.gguf``
+    (the relocated D-029 path — lives outside the repo so artifact
+    lifecycle decouples from git branch lifecycle).
+    Phase 2 iters override to point at a smaller quant
+    (e.g. Q4_K_M, Q3_K_M) without modifying the script.
+
+LLAMA_REASONING_BUDGET
+    Optional positive integer. When set, passes
+    ``--reasoning-budget <N>`` to llama-server at startup, capping
+    per-request thinking tokens. Default: unset (llama-server
+    defaults to INT_MAX, i.e. unlimited reasoning). Phase 1 baseline
+    runs with this unset to preserve original behavior; diagnostic /
+    Phase 2 runs may set it to bound runaway thinking (default
+    INT_MAX observed in Phase 1 baseline re-run logs).
 
 Dependencies (install before running)::
 
@@ -63,6 +93,15 @@ from typing import Optional
 
 LLAMA_SERVER_BINARY_DEFAULT = "C:/tools/llama.cpp/b8922/llama-server.exe"
 
+# Default GGUF model path. Phase 1 baseline uses Q8_0 weights; Phase 2 iters
+# override via LLAMA_MODEL_PATH env var to point at Q4_K_M / Q3_K_M / etc.
+# Lives outside the repo (D-029) so the artifact lifecycle decouples from
+# the git branch lifecycle.
+LLAMA_MODEL_PATH = os.environ.get(
+    "LLAMA_MODEL_PATH",
+    r"I:\ai\open-claw-agent-models\qwen3.5-0.8b-q8_0.gguf",
+)
+
 # D-023: Cap llama-server threads for consumer-hardware representativeness.
 # Default 8 reflects a typical consumer laptop / mid-range desktop. Override
 # via env var for Phase 2 hardware-tuning iterations or platform differences.
@@ -73,6 +112,18 @@ LLAMA_THREADS = int(os.getenv("LLAMA_THREADS", str(LLAMA_THREADS_DEFAULT)))
 LLAMA_THREADS_BATCH = int(os.getenv(
     "LLAMA_THREADS_BATCH", str(LLAMA_THREADS_DEFAULT)
 ))
+
+# Optional hard cap on llama-server's reasoning budget (per-request thinking
+# tokens). When unset, llama-server defaults to INT_MAX (effectively
+# unlimited) — observed in Phase 1 baseline re-run as the cause of T3 hard
+# timeouts. Set to a positive integer to add `--reasoning-budget <N>` to
+# llama-server's startup args. Phase 1 baseline runs with this UNSET to
+# preserve original behavior; diagnostic / Phase 2 runs that need a hard
+# cap should set this explicitly.
+_raw_reasoning_budget = os.environ.get("LLAMA_REASONING_BUDGET")
+LLAMA_REASONING_BUDGET: Optional[int] = (
+    int(_raw_reasoning_budget) if _raw_reasoning_budget else None
+)
 
 LLAMA_SERVER_PORT = 8080
 LLAMA_SERVER_HOST = "0.0.0.0"
@@ -147,6 +198,108 @@ _DECODE_RE = re.compile(
     r"^\s*eval time\s*=\s*([\d.]+)\s*ms\s*/\s*(\d+)\s*tokens",
     re.MULTILINE,
 )
+
+# Valid iteration labels. Four accepted forms:
+#   baseline          — Phase 1 canonical label.
+#   iter-N            — Phase 2+ label; N is a positive integer, no
+#                       leading zero (e.g. "iter-1", "iter-12").
+#   triage-<suffix>   — Triage / one-off diagnostic run.
+#   diag-<suffix>     — General diagnostic run.
+# For the triage-/diag- forms the suffix must be one or more lowercase
+# letters, digits, or hyphens, with no consecutive hyphens and no
+# trailing hyphen.  The negative-lookahead ``(?!.*--)`` enforces the
+# no-consecutive-hyphen rule; the anchor ``[a-z0-9]$`` enforces the
+# no-trailing-hyphen rule and requires a non-empty suffix.
+_ITERATION_RE = re.compile(
+    r"^("
+    r"baseline"
+    r"|iter-[1-9]\d*"
+    r"|triage-(?!.*--)[a-z0-9][a-z0-9-]*[a-z0-9]|triage-[a-z0-9]"
+    r"|diag-(?!.*--)[a-z0-9][a-z0-9-]*[a-z0-9]|diag-[a-z0-9]"
+    r")$"
+)
+
+
+def _validate_iteration(value: str) -> str:
+    """Validate the --iteration argument value.
+
+    Enforces the label contract so perf-log rows are always tagged with
+    a parseable iteration string.  Used as the ``type=`` callable for
+    ``argparse.add_argument("--iteration")``.
+
+    Valid forms:
+
+    - ``"baseline"`` — Phase 1 label (default; backward-compatible).
+    - ``"iter-N"`` — Phase 2+ label where *N* is a positive integer
+      (no leading zero; e.g. ``"iter-1"``, ``"iter-12"``).
+    - ``"triage-<suffix>"`` — triage / one-off diagnostic run
+      (e.g. ``"triage-1"``, ``"triage-t3-eaccess"``).
+    - ``"diag-<suffix>"`` — general diagnostic run
+      (e.g. ``"diag-foo"``, ``"diag-cold-start"``).
+
+    For the ``triage-`` and ``diag-`` forms the suffix must consist of
+    lowercase letters, digits, and hyphens, with no consecutive hyphens
+    and no trailing hyphen.
+
+    Args:
+        value: Raw string supplied by the user on the command line.
+
+    Returns:
+        The validated string, unchanged.
+
+    Raises:
+        argparse.ArgumentTypeError: If *value* does not satisfy any of
+            the four accepted patterns.
+    """
+    if not _ITERATION_RE.match(value):
+        raise argparse.ArgumentTypeError(
+            f"Invalid --iteration value: {value!r}. Must be one of:\n"
+            "  - 'baseline' for canonical Phase 1 measurement\n"
+            "  - 'iter-N' where N is a positive integer"
+            " (e.g. 'iter-1', 'iter-12')\n"
+            "  - 'triage-<suffix>' for triage / one-off diagnostic runs"
+            " (e.g. 'triage-1', 'triage-t3-eaccess')\n"
+            "  - 'diag-<suffix>' for general diagnostic runs"
+            " (e.g. 'diag-foo', 'diag-cold-start')\n"
+            "where <suffix> is lowercase letters, digits, and hyphens"
+            " (no consecutive hyphens, no trailing hyphen)."
+        )
+    return value
+
+
+def _validate_session(value: str) -> int:
+    """Validate the --session argument value.
+
+    Casts *value* to ``int`` and rejects anything less than 1.  Used as
+    the ``type=`` callable for ``argparse.add_argument("--session")``.
+
+    Sessions 1 and 2 are the canonical Phase 1 baseline sessions.
+    Sessions ≥ 3 are conventionally used for triage / diagnostic runs
+    (rows tagged ``--iteration triage-*`` or ``--iteration diag-*``).
+    Aggregation in ``aggregate_baseline.py`` excludes diagnostic rows
+    from the canonical summary regardless of session number.
+
+    Args:
+        value: Raw string supplied by the user on the command line.
+
+    Returns:
+        The session number as a positive ``int``.
+
+    Raises:
+        argparse.ArgumentTypeError: If *value* cannot be cast to ``int``
+            or is less than 1.
+    """
+    try:
+        session = int(value)
+    except ValueError:
+        raise argparse.ArgumentTypeError(
+            "--session must be a positive integer"
+        )
+    if session < 1:
+        raise argparse.ArgumentTypeError(
+            "--session must be a positive integer"
+        )
+    return session
 
 
 def _check_dependencies() -> None:
@@ -261,17 +414,13 @@ def _start_llama_server(
             ``LLAMA_SERVER_STARTUP_TIMEOUT_S`` seconds.
     """
     binary = _find_llama_server_binary()
-    model_path = (
-        REPO_ROOT
-        / ".models"
-        / "qwen3.5-0.8b-gguf"
-        / "qwen3.5-0.8b-q8_0.gguf"
-    )
+    model_path = Path(LLAMA_MODEL_PATH)
     if not model_path.exists():
         raise FileNotFoundError(
             f"Model file not found: {model_path}\n"
-            "Ensure the GGUF is placed at "
-            "<repo>/.models/qwen3.5-0.8b-gguf/qwen3.5-0.8b-q8_0.gguf"
+            "Set LLAMA_MODEL_PATH to an existing GGUF file, or rebuild the "
+            "ladder via scripts/build-gguf-ladder.ps1 (default OutputDir: "
+            r"I:\ai\open-claw-agent-models\)."
         )
 
     cmd = [
@@ -287,6 +436,16 @@ def _start_llama_server(
         "--port", str(LLAMA_SERVER_PORT),
         "--host", LLAMA_SERVER_HOST,
     ]
+    if LLAMA_REASONING_BUDGET is not None:
+        cmd.extend(["--reasoning-budget", str(LLAMA_REASONING_BUDGET)])
+    log.info(
+        "LLAMA_THREADS=%d LLAMA_THREADS_BATCH=%d "
+        "LLAMA_MODEL_PATH=%s LLAMA_REASONING_BUDGET=%s",
+        LLAMA_THREADS,
+        LLAMA_THREADS_BATCH,
+        LLAMA_MODEL_PATH,
+        LLAMA_REASONING_BUDGET,
+    )
     log.info("Starting llama-server: %s", " ".join(cmd))
     log_fh = open(session_log_path, "wb")  # noqa: WPS515 (context managed below)
     proc = subprocess.Popen(
@@ -903,6 +1062,7 @@ def _run_once(
     is_warmup: bool,
     llama_proc: "subprocess.Popen[bytes]",
     session_log_path: Path,
+    iteration: str = "baseline",
 ) -> dict:
     """Execute a single measurement run for one task.
 
@@ -917,6 +1077,10 @@ def _run_once(
         is_warmup: Whether this is the throwaway warm-up run.
         llama_proc: Running llama-server Popen object (used for PID
             and to check it is still alive).
+        iteration: Label written to the ``iteration`` field of the
+            perf-log row. Must satisfy ``_ITERATION_RE``. Defaults to
+            ``"baseline"`` so call sites that don't pass the argument
+            retain Phase 1 behaviour.
         session_log_path: Path to the llama-server session log file.
 
     Returns:
@@ -1035,7 +1199,7 @@ def _run_once(
     # --- Assemble row ---
     row: dict = {
         "schema_version": LOG_SCHEMA_VERSION,
-        "iteration": "baseline",
+        "iteration": iteration,
         "task": task_id,
         "session": session,
         "run_n": run_n,
@@ -1106,12 +1270,15 @@ def _parse_args() -> argparse.Namespace:
     )
     parser.add_argument(
         "--session",
-        type=int,
-        choices=[1, 2],
+        type=_validate_session,
         required=True,
         help=(
-            "Session number (1 or 2). Run --session 1 first, inspect "
-            "results, then run --session 2 for the determinism check."
+            "Session number (positive integer). Sessions 1 and 2 are "
+            "canonical Phase 1 baseline sessions — run --session 1 "
+            "first, inspect results, then run --session 2 for the "
+            "determinism check. Sessions >= 3 are conventionally used "
+            "for triage / diagnostic runs (kept separate from the "
+            "canonical baseline rollup)."
         ),
     )
     parser.add_argument(
@@ -1138,6 +1305,22 @@ def _parse_args() -> argparse.Namespace:
         help=(
             "Skip the 1-run warm-up (debugging only). "
             "Production baseline runs must include the warm-up."
+        ),
+    )
+    parser.add_argument(
+        "--iteration",
+        type=_validate_iteration,
+        default="baseline",
+        metavar="LABEL",
+        help=(
+            "Iteration label written to each row's 'iteration' field. "
+            "Accepted forms: 'baseline', 'iter-N' (N>=1), "
+            "'triage-<suffix>', 'diag-<suffix>' where <suffix> is "
+            "lowercase letters, digits, hyphens (no consecutive or "
+            "trailing hyphens). "
+            "Defaults to 'baseline' for Phase 1 reproducibility. "
+            "Rows tagged triage-* or diag-* are excluded from the "
+            "canonical baseline rollup."
         ),
     )
 
@@ -1175,8 +1358,8 @@ def main() -> None:
     args = _parse_args()
     log.info(
         "Baseline harness starting: session=%d, tasks=%s, n=%d, "
-        "skip_warmup=%s",
-        args.session, args.tasks, args.n, args.skip_warmup,
+        "skip_warmup=%s, iteration=%s",
+        args.session, args.tasks, args.n, args.skip_warmup, args.iteration,
     )
 
     _check_dependencies()
@@ -1197,6 +1380,7 @@ def main() -> None:
                     is_warmup=True,
                     llama_proc=llama_proc,
                     session_log_path=session_log_path,
+                    iteration=args.iteration,
                 )
                 _append_perf_row(row)
 
@@ -1209,6 +1393,7 @@ def main() -> None:
                     is_warmup=False,
                     llama_proc=llama_proc,
                     session_log_path=session_log_path,
+                    iteration=args.iteration,
                 )
                 _append_perf_row(row)
 

@@ -8,17 +8,33 @@
     Implements decision D-014: self-converted ladder using llama.cpp b8922,
     all quants in one script run. Idempotent: re-running skips any step
     whose output already exists. Produces an F16 intermediate plus the
-    {Q8_0, Q6_K, Q5_K_M, Q4_K_M} ladder and a SHA256 manifest.
+    {Q8_0, Q6_K, Q5_K_M, Q4_K_M, Q3_K_M} ladder and a SHA256 manifest.
 
     Reproducible by anyone with Python 3.10+, git, PowerShell 7, and the
     pre-installed llama.cpp b8922 binaries (per D-010).
 
+    Artifact layout:
+      OutputRoot  - ephemeral build artifacts (llama.cpp source clone,
+                    Python venv, downloaded safetensors, F16 intermediate).
+                    Lives inside the worktree by default (.models/); gitignored.
+      OutputDir   - final deliverable GGUFs + SHA256 manifest. Lives OUTSIDE
+                    the repo by default so the artifact lifecycle is decoupled
+                    from git branch lifecycle (D-029 process learning).
+
 .PARAMETER OutputRoot
-    Root directory for ALL downloaded and produced artifacts: cloned
-    llama.cpp source, Python venv, downloaded weights, output GGUFs,
-    and the manifest. Will be created if it does not exist.
+    Root directory for ephemeral build artifacts: cloned llama.cpp source,
+    Python venv, downloaded weights, and the F16 intermediate GGUF.
+    Will be created if it does not exist.
     Default: <repo-root>/.models (resolved relative to this script;
     expected to be in .gitignore).
+
+.PARAMETER OutputDir
+    Destination directory for the final quantized GGUFs and SHA256 manifest.
+    Written outside the repo by default so that removing a git worktree
+    does not destroy the built artifacts (D-029 process learning from
+    Phase 1, where the ladder was lost when the worktree was removed).
+    Will be created if it does not exist.
+    Default: I:\ai\open-claw-agent-models
 
 .PARAMETER LlamaCppBinDir
     Directory containing the pre-installed llama.cpp b8922 binaries
@@ -43,6 +59,7 @@
 
 param(
     [string]$OutputRoot = (Join-Path $PSScriptRoot '..\.models'),
+    [string]$OutputDir  = 'I:\ai\open-claw-agent-models',
     [string]$LlamaCppBinDir = 'C:\tools\llama.cpp\b8922'
 )
 
@@ -55,7 +72,7 @@ $PSNativeCommandUseErrorActionPreference = $true
 # Pins (constants, decision-scoped, not parameterized)
 $LlamaCppTag = 'b8922'
 $HfModelRepo = 'Qwen/Qwen3.5-0.8B'
-$Quants      = @('Q8_0', 'Q6_K', 'Q5_K_M', 'Q4_K_M')
+$Quants      = @('Q8_0', 'Q6_K', 'Q5_K_M', 'Q4_K_M', 'Q3_K_M')
 
 # llama.cpp@b8922 pins torch~=2.6.0 in requirements-convert_hf_to_gguf.txt,
 # but torch 2.6 has no wheels for Python 3.14 (earliest 3.14-compatible torch
@@ -72,22 +89,27 @@ foreach ($cmd in 'git', 'python') {
     }
 }
 
-# Resolve and create OutputRoot
-if (-not (Test-Path $OutputRoot)) {
-    New-Item -ItemType Directory -Path $OutputRoot -Force | Out-Null
-}
-$OutputRoot = (Resolve-Path $OutputRoot).Path
+# Resolve and create OutputRoot (ephemeral build artifacts)
+New-Item -ItemType Directory -Path $OutputRoot -Force | Out-Null
+$OutputRoot = [System.IO.Path]::GetFullPath($OutputRoot)
 
-# Derived paths under OutputRoot
+# Resolve and create OutputDir (final deliverable GGUFs + manifest)
+New-Item -ItemType Directory -Path $OutputDir -Force | Out-Null
+$OutputDir = [System.IO.Path]::GetFullPath($OutputDir)
+
+# Derived paths under OutputRoot (ephemeral - safe to discard with worktree)
 $LlamaCppSourceDir = Join-Path $OutputRoot "llama.cpp-$LlamaCppTag-source"
 $VenvDir           = Join-Path $OutputRoot "llama.cpp-$LlamaCppTag-venv"
 $SourceWeightsDir  = Join-Path $OutputRoot 'qwen3.5-0.8b-source'
-$GgufOutDir        = Join-Path $OutputRoot 'qwen3.5-0.8b-gguf'
-$F16File           = Join-Path $GgufOutDir 'qwen3.5-0.8b-f16.gguf'
-$Manifest          = Join-Path $GgufOutDir 'sha256-manifest.txt'
+# F16 intermediate lives in OutputRoot (build artifact, not a deliverable)
+$F16File           = Join-Path $OutputRoot 'qwen3.5-0.8b-f16.gguf'
 
-Write-Host "OutputRoot:     $OutputRoot"
-Write-Host "LlamaCppBinDir: $LlamaCppBinDir"
+# Derived paths under OutputDir (deliverables - survive worktree removal)
+$Manifest          = Join-Path $OutputDir 'sha256-manifest.txt'
+
+Write-Host "OutputRoot (build artifacts): $OutputRoot"
+Write-Host "OutputDir  (final GGUFs):     $OutputDir"
+Write-Host "LlamaCppBinDir:               $LlamaCppBinDir"
 Write-Host ""
 
 # Sanity: llama-quantize.exe must exist (D-010 install)
@@ -142,7 +164,6 @@ if (-not (Test-Path (Join-Path $SourceWeightsDir 'config.json'))) {
 }
 
 # 4. Convert safetensors to F16 GGUF intermediate
-New-Item -ItemType Directory -Path $GgufOutDir -Force | Out-Null
 if (-not (Test-Path $F16File)) {
     Write-Host "[4/6] Converting source -> F16 GGUF..."
     python (Join-Path $LlamaCppSourceDir 'convert_hf_to_gguf.py') $SourceWeightsDir `
@@ -152,9 +173,9 @@ if (-not (Test-Path $F16File)) {
     Write-Host "[4/6] F16 intermediate present (skip)"
 }
 
-# 5. Quantize F16 to the ladder
+# 5. Quantize F16 to the ladder (outputs written to OutputDir)
 foreach ($Q in $Quants) {
-    $OutFile = Join-Path $GgufOutDir "qwen3.5-0.8b-$($Q.ToLower()).gguf"
+    $OutFile = Join-Path $OutputDir "qwen3.5-0.8b-$($Q.ToLower()).gguf"
     if (-not (Test-Path $OutFile)) {
         Write-Host "[5/6] Quantizing -> $Q..."
         & $QuantizeExe $F16File $OutFile $Q
@@ -163,12 +184,13 @@ foreach ($Q in $Quants) {
     }
 }
 
-# 6. SHA256 manifest
+# 6. SHA256 manifest (covers deliverable GGUFs in OutputDir only;
+#    the F16 intermediate in OutputRoot is an ephemeral build artifact)
 Write-Host "[6/6] Hashing outputs..."
-$AllFiles = @($F16File) + ($Quants | ForEach-Object {
-    Join-Path $GgufOutDir "qwen3.5-0.8b-$($_.ToLower()).gguf"
-})
-$ManifestLines = $AllFiles | ForEach-Object {
+$DeliverableFiles = $Quants | ForEach-Object {
+    Join-Path $OutputDir "qwen3.5-0.8b-$($_.ToLower()).gguf"
+}
+$ManifestLines = $DeliverableFiles | ForEach-Object {
     $h = (Get-FileHash -Algorithm SHA256 $_).Hash.ToLower()
     $name = Split-Path -Leaf $_
     "$h  $name"
@@ -177,4 +199,4 @@ $ManifestLines | Set-Content -Path $Manifest -Encoding utf8
 Write-Host ""
 Write-Host "=== SHA256 manifest ($Manifest) ==="
 $ManifestLines | ForEach-Object { Write-Host $_ }
-Write-Host "`nDone. Ladder ready at $GgufOutDir."
+Write-Host "`nDone. Ladder ready at $OutputDir."

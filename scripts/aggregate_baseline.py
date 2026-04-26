@@ -65,14 +65,40 @@ SESSIONS = [1, 2]
 # ---------------------------------------------------------------------------
 
 
+_DIAGNOSTIC_PREFIXES = ("triage-", "diag-")
+
+
+def _is_diagnostic_row(row: Row) -> bool:
+    """Return True if the row's iteration label marks it as diagnostic.
+
+    Diagnostic rows (``triage-*`` and ``diag-*``) are deliberate
+    out-of-band measurements and must be excluded from the canonical
+    baseline summary so they do not skew the aggregated numbers.
+
+    Args:
+        row: A parsed JSONL row dict.
+
+    Returns:
+        True if the ``iteration`` field starts with ``"triage-"`` or
+        ``"diag-"``; False otherwise (including missing field).
+    """
+    return row.get("iteration", "").startswith(_DIAGNOSTIC_PREFIXES)
+
+
 def load_measurement_rows(input_path: Path) -> list[Row]:
-    """Read and filter the JSONL to non-warmup rows only.
+    """Read and filter the JSONL to non-warmup, non-diagnostic rows only.
+
+    Drops rows where ``is_warmup`` is true and rows whose ``iteration``
+    field starts with ``"triage-"`` or ``"diag-"`` (diagnostic runs).
+    Diagnostic rows are silently skipped — they are deliberately
+    out-of-band and must not pollute the canonical baseline summary.
 
     Args:
         input_path: Path to the baseline JSONL file.
 
     Returns:
-        List of row dicts with ``is_warmup`` false.
+        List of row dicts with ``is_warmup`` false and ``iteration``
+        not matching a diagnostic prefix.
 
     Raises:
         FileNotFoundError: If ``input_path`` does not exist.
@@ -85,8 +111,11 @@ def load_measurement_rows(input_path: Path) -> list[Row]:
             if not line:
                 continue
             row = json.loads(line)
-            if not row.get("is_warmup", False):
-                rows.append(row)
+            if row.get("is_warmup", False):
+                continue
+            if _is_diagnostic_row(row):
+                continue
+            rows.append(row)
     return rows
 
 
@@ -121,31 +150,51 @@ def compute_session_stats(
     rows: list[Row],
     task: str,
     session: int,
-) -> dict[str, dict[str, float]]:
+) -> dict[str, dict[str, float | None]]:
     """Compute median, min, max for each speed/memory metric.
 
+    Rows with ``None`` for a given metric are excluded from that
+    metric's computation only.  This handles runs that timed out or
+    otherwise produced no timing data — those rows may still carry
+    valid values for other metrics (e.g. ``runtime_ms`` may be set
+    even when ``decode_tps`` is null).  Filtering is applied
+    per-metric, not per-row, so no data is discarded unnecessarily.
+
+    If every row for a session+metric pair has a ``None`` value (e.g.
+    all three measurement runs timed out before decoding began), all
+    three aggregates are returned as ``None`` rather than crashing.
+    Callers should render ``None`` as ``"—"`` or ``"N/A"`` in output
+    tables.
+
     Args:
-        rows: All measurement rows.
-        task: Task identifier.
-        session: Session number.
+        rows: All measurement rows (warmup and diagnostic rows already
+            dropped by ``load_measurement_rows``).
+        task: Task identifier, e.g. ``"t1"``.
+        session: Session number (1 or 2).
 
     Returns:
         Nested dict: ``{metric: {"median": v, "min": v, "max": v}}``.
-        Returns empty inner dict values (all NaN-ish 0.0) if no rows
-        are found for the combination.
+        Values are ``float`` when non-null data exists, ``None`` when
+        every row for that metric was null.  Returns an all-``None``
+        inner dict for each metric when no rows match the task+session
+        combination.
     """
     subset = _rows_for(rows, task, session)
-    result: dict[str, dict[str, float]] = {}
+    result: dict[str, dict[str, float | None]] = {}
     for metric in SPEED_METRICS:
-        values = [r[metric] for r in subset if metric in r]
-        if values:
+        non_null = [
+            r[metric]
+            for r in subset
+            if metric in r and r[metric] is not None
+        ]
+        if non_null:
             result[metric] = {
-                "median": statistics.median(values),
-                "min": min(values),
-                "max": max(values),
+                "median": statistics.median(non_null),
+                "min": min(non_null),
+                "max": max(non_null),
             }
         else:
-            result[metric] = {"median": 0.0, "min": 0.0, "max": 0.0}
+            result[metric] = {"median": None, "min": None, "max": None}
     return result
 
 
@@ -184,30 +233,38 @@ def compute_correctness(
 
 
 def compute_determinism_delta(
-    s1_stats: dict[str, dict[str, float]],
-    s2_stats: dict[str, dict[str, float]],
-) -> dict[str, float]:
+    s1_stats: dict[str, dict[str, float | None]],
+    s2_stats: dict[str, dict[str, float | None]],
+) -> dict[str, float | None]:
     """Compute per-metric determinism delta between two sessions.
 
     Delta = ``abs(S1_median - S2_median) / S1_median * 100``
+
+    Returns ``None`` for a metric when either session's median is
+    ``None`` (i.e. all rows for that metric timed out), since the delta
+    is undefined without two data points to compare.
 
     Args:
         s1_stats: Session 1 stats dict from ``compute_session_stats``.
         s2_stats: Session 2 stats dict from ``compute_session_stats``.
 
     Returns:
-        Dict mapping metric name to delta percentage, for each metric
+        Dict mapping metric name to delta percentage (float) or
+        ``None`` (if either session median is null), for each metric
         in ``DELTA_METRICS``.
     """
-    deltas: dict[str, float] = {}
+    deltas: dict[str, float | None] = {}
     for metric in DELTA_METRICS:
         s1_med = s1_stats[metric]["median"]
         s2_med = s2_stats[metric]["median"]
-        if s1_med != 0.0:
-            delta = abs(s1_med - s2_med) / s1_med * 100
+        if s1_med is None or s2_med is None:
+            deltas[metric] = None
+        elif s1_med != 0.0:
+            deltas[metric] = round(
+                abs(s1_med - s2_med) / s1_med * 100, 1
+            )
         else:
-            delta = 0.0
-        deltas[metric] = round(delta, 1)
+            deltas[metric] = 0.0
     return deltas
 
 
@@ -216,16 +273,24 @@ def compute_determinism_delta(
 # ---------------------------------------------------------------------------
 
 
-def _fmt(value: float, decimals: int = 1) -> str:
+def _fmt(value: float | None, decimals: int = 1) -> str:
     """Format a float to a fixed number of decimal places.
 
+    Returns an em dash (``"—"``) when ``value`` is ``None``, which
+    occurs when all rows for a metric in a given session were null
+    (e.g. every run timed out before producing decode timing).  Using
+    an em dash keeps the markdown table parseable without introducing a
+    Python ``"None"`` string that would confuse downstream readers.
+
     Args:
-        value: The float to format.
+        value: The float to format, or ``None`` for a missing metric.
         decimals: Number of decimal places.
 
     Returns:
-        Formatted string.
+        Formatted string, or ``"—"`` if ``value`` is ``None``.
     """
+    if value is None:
+        return "—"
     return f"{value:.{decimals}f}"
 
 
@@ -307,13 +372,34 @@ def render_correctness_table(
     return "\n".join(lines)
 
 
+def _fmt_pct(value: float | None) -> str:
+    """Format a percentage value, appending '%' when non-null.
+
+    Delegates null handling to ``_fmt``, then appends the percent sign
+    only for real values.  A null delta (both sessions had no timing
+    data) renders as ``"—"`` without a trailing ``"%"`` so the table
+    cell is unambiguous.
+
+    Args:
+        value: The percentage float, or ``None`` for a missing delta.
+
+    Returns:
+        Formatted string with ``%`` suffix, or ``"—"`` if null.
+    """
+    raw = _fmt(value)
+    return raw if value is None else f"{raw}%"
+
+
 def render_delta_table(
-    all_deltas: dict[str, dict[str, float]],
+    all_deltas: dict[str, dict[str, float | None]],
 ) -> str:
     """Render the determinism delta table across all tasks and metrics.
 
+    Cells where the delta is ``None`` (both sessions had no timing data
+    for that metric) are rendered as ``"—"`` without a ``%`` suffix.
+
     Args:
-        all_deltas: Nested dict ``{task: {metric: delta_pct}}``.
+        all_deltas: Nested dict ``{task: {metric: delta_pct_or_none}}``.
 
     Returns:
         Markdown string for the delta table.
@@ -331,44 +417,80 @@ def render_delta_table(
     lines = [header, sep]
     for metric in DELTA_METRICS:
         label = metric_labels.get(metric, metric)
-        t1_d = _fmt(all_deltas["t1"][metric])
-        t2_d = _fmt(all_deltas["t2"][metric])
-        t3_d = _fmt(all_deltas["t3"][metric])
-        lines.append(f"| {label} | {t1_d}% | {t2_d}% | {t3_d}% |")
+        t1_d = _fmt_pct(all_deltas["t1"][metric])
+        t2_d = _fmt_pct(all_deltas["t2"][metric])
+        t3_d = _fmt_pct(all_deltas["t3"][metric])
+        lines.append(f"| {label} | {t1_d} | {t2_d} | {t3_d} |")
     lines.append("")
     return "\n".join(lines)
 
 
 def render_noise_floor(
-    all_deltas: dict[str, dict[str, float]],
+    all_deltas: dict[str, dict[str, float | None]],
 ) -> str:
     """Render the observed noise floor paragraph.
 
     Identifies the largest delta per metric across all tasks and
     states it as the noise floor that Phase 2 deltas must clear.
+    Tasks with a ``None`` delta for a given metric (both sessions
+    lacked timing data) are excluded from the ``max`` comparison for
+    that metric; if all tasks are null for a metric, the paragraph
+    reports ``"—"`` for that metric.
 
     Args:
-        all_deltas: Nested dict ``{task: {metric: delta_pct}}``.
+        all_deltas: Nested dict ``{task: {metric: delta_pct_or_none}}``.
 
     Returns:
         Markdown paragraph string.
     """
-    worst: dict[str, tuple[str, float]] = {}
+    worst: dict[str, tuple[str, float | None]] = {}
     for metric in DELTA_METRICS:
-        best_task = max(TASKS, key=lambda t: all_deltas[t][metric])
-        worst[metric] = (best_task, all_deltas[best_task][metric])
+        tasks_with_data = [
+            t for t in TASKS if all_deltas[t][metric] is not None
+        ]
+        if tasks_with_data:
+            best_task = max(
+                tasks_with_data,
+                key=lambda t: all_deltas[t][metric],  # type: ignore[arg-type]
+            )
+            worst[metric] = (best_task, all_deltas[best_task][metric])
+        else:
+            worst[metric] = ("—", None)
 
     rt_task, rt_val = worst["runtime_ms"]
     tps_task, tps_val = worst["decode_tps"]
     rss_task, rss_val = worst["peak_rss_mib"]
 
+    def _metric_clause(
+        label: str,
+        val: float | None,
+        task: str,
+    ) -> str:
+        """Format one metric clause for the noise-floor paragraph.
+
+        Args:
+            label: Escaped markdown label for the metric.
+            val: Delta value, or ``None`` if no data.
+            task: Task identifier, or ``"—"`` if no data.
+
+        Returns:
+            Formatted clause string.
+        """
+        if val is None:
+            return f"For **{label}** no delta is available (all runs null)."
+        return (
+            f"The largest session-to-session swing in **{label}** is "
+            f"**{_fmt(val)}%** (task {task.upper()})."
+        )
+
+    rt_clause = _metric_clause(r"runtime\_ms", rt_val, rt_task)
+    tps_clause = _metric_clause(r"decode\_tps", tps_val, tps_task)
+    rss_clause = _metric_clause(r"peak\_rss\_mib", rss_val, rss_task)
+
     return (
-        f"The largest session-to-session swing in **runtime\\_ms** is "
-        f"**{_fmt(rt_val)}%** (task {rt_task.upper()}). "
-        f"For **decode\\_tps** it is **{_fmt(tps_val)}%** "
-        f"(task {tps_task.upper()}). "
-        f"For **peak\\_rss\\_mib** it is **{_fmt(rss_val)}%** "
-        f"(task {rss_task.upper()}). "
+        f"{rt_clause} "
+        f"{tps_clause} "
+        f"{rss_clause} "
         "Phase 2 iteration deltas must exceed these values to be "
         "claimable as real improvements rather than measurement noise. "
         "All three metrics should be consulted together; a 2% runtime "

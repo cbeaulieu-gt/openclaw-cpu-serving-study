@@ -999,3 +999,232 @@ The third paragraph is the load-bearing one for measurement budget — the agent
 - If Q3 breaks T1 or T2 (not just T3) → the assumption that simple tasks tolerate aggressive quantization is wrong; the split-modality framing in Phase 3 collapses, and we report that as a negative finding for the framing rather than reshape the experiment to rescue it.
 - If the per-task asymmetry holds (T1/T2 stable at Q3, T3 breaks) → the write-up's split-modality seed earns its keep; Phase 3 framing is locked and the per-task quality-floor table is the central evidence.
 
+---
+
+## D-030 [Execution/Cross] — Correct factual error: D-014 ladder is `{Q8_0, Q6_K, Q5_K_M, Q4_K_M}`, not `{Q8_0, Q5_K_M, Q4_K_M, Q3_K_M}` as D-029 stated; add `Q3_K_M` to the build script — 2026-04-26
+
+**Context:** When verifying the rebuilt GGUF ladder after D-029's relocation refactor merged (commit `c95a4d3`), the artifacts at `I:/ai/open-claw-agent-models/` showed `{Q8_0, Q6_K, Q5_K_M, Q4_K_M}` — not `{Q8_0, Q5_K_M, Q4_K_M, Q3_K_M}` as multiple downstream documents had stated. The build script `scripts/build-gguf-ladder.ps1` (line 11 + line 75: `$Quants = @('Q8_0', 'Q6_K', 'Q5_K_M', 'Q4_K_M')`) is the canonical truth, and D-014's own decision entry in this file (line 336 + line 346) correctly names the 4 rungs as `{Q8_0, Q6_K, Q5_K_M, Q4_K_M}`. The factually-wrong claim originated in D-028's prose ("Q8_0 → Q5_K_M → Q4_K_M, with Q3_K_M as quality-floor probe") and propagated forward into D-029, the writeup-notes "D-014 ladder over-build" retro paragraph, the body of GitHub Issue #6, and the expected-outcomes table in `docs/interview-prep.md` § 5. It did **not** propagate into `docs/methodology.md` (which references D-029 only by reference, not by rung name).
+
+**Options considered:**
+- **A (chosen):** Add `Q3_K_M` to the build script's `$Quants` array, rebuild that one rung (~5 min), correct all downstream references. Iter-4 (Q3_K_M weights × f16 KV) proceeds as D-029 specified.
+- **B:** Drop Iter-4 entirely. Accept Q4_K_M as the deepest measured rung; Phase 2 becomes a 3-iteration arc. Issue #6 closes as "won't fix — based on misstatement." Rejected — losing the floor probe weakens or collapses the split-modality framing seed in writeup-notes, which is one of the strongest write-up artifacts; the cost of restoring Q3 (a few minutes of CPU time on a re-quantization) is far smaller than the value of the floor data.
+- **C:** Repurpose Iter-4 to use the now-existing `Q6_K` rung (between Q8 and Q5). Rejected — Q6 is not a floor probe (Q6→Q4 isn't expected to break anything Q4 alone wouldn't already break); pivots Iter-4's purpose from "find the quality floor" to "trace the precision-vs-speed curve at fine resolution," changing the framing seed without justification.
+- **D:** Build all 5 rungs (Q8/Q6/Q5/Q4/Q3) and add an opportunistic Iter-5 covering Q6_K. Rejected — adds an iteration to a plan locked at 4; trips the project's anti-over-engineering rule (named anti-pattern: scope creep / "might as well").
+
+**Decision:** Option A. Update `scripts/build-gguf-ladder.ps1` to include `Q3_K_M` in the `$Quants` array (and the header docstring's rung list). Rebuild only that rung (the existing 4 are already on disk and unchanged). Correct the downstream references and Issue #6 body to reflect the actual ladder + the corrected over-build utilization. Log this entry as the canonical correction record. Do **not** edit D-028 or D-029 (per the project's "never reuse or renumber" decision-log discipline) — the historical record stays; D-030 is the correction reference.
+
+**Reasoning** (paraphrased from user): "agree with A. lift is small." The user accepted the misstatement honestly, picked the path that keeps Iter-4 intact, and explicitly named the cost-benefit calculus (small lift, retains the floor probe).
+
+The deeper reasoning behind Option A:
+
+1. **Methodology fidelity.** D-029 explicitly committed to "Q3_K_M as Iter-4 quality-floor probe." Option A is the only path that honors that commitment. Options B/C/D either drop the probe or reshape its purpose, both of which reopen settled methodology questions for no measurement gain.
+2. **Verify-Contradictions process miss.** The discrepancy was discoverable at any point by reading the build script's `$Quants` array. Claude referenced specific rung names in D-028 + D-029 + writeup-notes + interview-prep + Issue #6 without ever grepping the script. This is precisely the failure mode the user-global `CLAUDE.md` "Verify Contradictions" rule names: silently propagating an unverified premise. The correction is a process learning that belongs in the Phase 3 write-up alongside the D-014 over-build retro — it's a second instance of the same root cause (assuming infrastructure state without verifying), and the pair is more valuable than either alone for demonstrating the methodology discipline being graded.
+3. **Over-build re-counted.** With Q3 added and used as Iter-4, the actual ladder becomes `{Q8 baseline, Q6 unused, Q5 unused, Q4 Iter-1+Iter-3, Q3 Iter-4}` = 3 used / 5 built = **60% utilization**, not the 75% (3/4) implied by writeup-notes' over-build retro. The over-build was materially worse than originally framed; the retro paragraph in writeup-notes is updated in this same commit to reflect this.
+
+**Expected consequence:**
+
+- Iter-4 plan unchanged from D-029 (Q3_K_M weights × f16 KV).
+- Build script gains one rung in `$Quants`; user rebuilds, Q3_K_M GGUF appears in `I:/ai/open-claw-agent-models/`.
+- Documents corrected in this same commit:
+  - `docs/decisions.md` — D-028 and D-029 prose stays (per "never renumber"); this entry is the canonical correction reference.
+  - `docs/writeup-notes.md` "D-014 ladder over-build" retro updated with correct rung names + corrected utilization rate (60%, not 75%) + a short companion paragraph capturing this as a second instance of unverified-premise process miss.
+  - `docs/interview-prep.md` § 2 ladder summary line and § 5 expected-outcomes table reformulated around the actually-measured configs (Q8 baseline, Q4 Iter-1, Q3 Iter-4) rather than a Q8→Q5→Q4→Q3 ladder we never measured.
+  - `docs/methodology.md` requires no edits — its references to D-029 remain accurate after the rebuild (Q3 will be present at Iter-4 time).
+- GitHub Issue #6 body updated to reflect the actual ladder + correction reference.
+- Phase 3 write-up gains an honest "what we got wrong and how we caught it" paragraph paired with the D-014 over-build retro — strong decision-making transparency material the brief explicitly grades.
+
+**Revisit trigger:**
+
+- If the Q3_K_M build itself fails (Q3 is the most aggressive K-quant rung and conversion can surface model-specific issues at extreme precisions), pivot to Option B (drop Iter-4) and log that as a new decision entry. Do **not** silently substitute a different rung — silent substitution is the same anti-pattern that produced this entry.
+- If, during Phase 3 write-up, additional unverified premises surface in the decision log, treat each as its own correction entry rather than batching — preserves the per-fork audit trail and keeps the parser-friendly structure.
+
+---
+
+## D-031 [Execution/Baseline] — Phase 1 baseline JSONL was never committed; re-run baseline + harden artifact-persistence verification rules — 2026-04-26
+
+**Context:** During Phase 2 prep work (after PR #2 merged Phase 1 to main and the `phase-1-baseline` worktree was cleaned up), the dispatched `code-writer` sub-agent flagged 5 test failures all rooted in `FileNotFoundError: docs/perf-logs/baseline-runs.jsonl`. Investigation confirmed:
+
+- `git log --all -- docs/perf-logs/baseline-runs.jsonl` returns empty — the file was **never** committed in any branch.
+- `git ls-tree main -- docs/perf-logs/` returns only `baseline-summary.md`, not `baseline-runs.jsonl`.
+- `.gitignore` does NOT exclude `*.jsonl` — the omission was a `git add` oversight at PR #2 time, not a deliberate exclusion.
+- The orphaned `.worktrees/phase-1-baseline/` directory is empty (4 KB metadata only); the original JSONL is irrecoverable.
+- No `openclaw-response-*.json` raw backups exist elsewhere on the filesystem.
+
+This is the **third unverified-premise process miss in this session** — D-014 over-build (built 4 ladder rungs before the iteration plan justified them), D-030 rung-name fabrication (claimed Q3_K_M was in the D-014 ladder when it wasn't), and D-031 (claimed PR #2 included `baseline-runs.jsonl` when it didn't). All three share the same root cause: making decisions or claims about artifact state without verifying it.
+
+**Options considered:**
+
+- **A (chosen):** Re-run the full Phase 1 baseline measurement (2 sessions × N=3 measurement runs + warmup per task = ~66 min total measurement). Regenerate `docs/perf-logs/baseline-summary.md` from the new data. Commit BOTH files to `phase-2-iter-1` branch with explicit `git ls-tree HEAD --` verification before any PR opens. If new numbers diverge from published values by more than the published noise floor, log a follow-up decision adjusting Phase 2 predictions and noting which write-up artifacts need revision before they ship. Harden CLAUDE.md (project + global) with explicit artifact-persistence verification rules to prevent a fourth instance.
+- **B:** Skip the re-run; treat the published `baseline-summary.md` as canonical-but-unauditable baseline; new JSONL accumulates Phase 2 iter data only. Rejected by the user — "we need the raw data ... if our data varies drastically I am in trouble." The brief explicitly grades reproducibility, and Phase 2 plans (D-028) anchor predictions to baseline numbers; without auditable baseline data the entire downstream framing rests on a claim that cannot be verified by anyone reading the deliverables.
+- **C:** Run a single-session baseline (~33 min) instead of two sessions. Rejected — loses the Phase 1 determinism check that produced the published noise floor (`runtime_ms` 8.7%). Without two sessions, there is no Phase 1 noise floor to compare Phase 2 deltas against; Iter-3's own determinism re-run can compensate but moves a Phase 1 methodology guarantee into a Phase 2 derived claim. Methodology weakness for ~30 minutes saved is a bad trade for a project being graded on methodology rigor.
+
+**Decision:** Option A. Issue #7 tracks the work; this entry is the canonical decision record.
+
+**Reasoning** (paraphrased from user, with strong direct language preserved): "we need the raw data. Go with A. update claude.md with a strong statement on this. This was a HUGE MISTAKE. we need to re-establish the baseline and all our initial assumptions going into Phase 2 were based on the data there. if our data varies drastically I am in trouble."
+
+The user's framing makes the methodology stakes explicit:
+
+1. **Reproducibility is non-negotiable.** The brief's "perf logs are deliverables" framing and CLAUDE.md's "every iteration's config/scripts must be committed" rule were both on the books — but the verification habit around them was not, and PR #2 shipped a summary doc without its underlying data. Fixing the rule alone is not enough; the rule needs **mandatory pre-PR and post-merge verification steps** that make the lapse impossible to repeat without explicit acknowledgement.
+2. **Phase 2 predictions anchor to baseline numbers.** D-028's "Iter-1 should produce ~1.5–1.8× decode_tps over baseline" prediction is meaningful only if "baseline" is a reproducible reference. Without auditable raw data, the prediction is a claim against an unfalsifiable comparison point — methodologically unsound for the brief's grading criteria, and unsound for the user's interview defense.
+3. **Three misses in one session is a pattern.** The first two were caught and corrected (D-029 + D-030); this third was caught only because a sub-agent's test-failure investigation surfaced the missing file. Without that fortunate verification path, Phase 2 would have run to completion with broken delta math and a non-reproducible "baseline." That is the kind of latent bug the project's verification discipline must catch *before* it ships, not after.
+
+**Expected consequence:**
+
+- User runs the baseline re-run: `python scripts/baseline.py --iteration baseline --session 1` then `--session 2`, in the `phase-2-iter-1` worktree. ~66 min total measurement time. Within the 4-hour project budget but tightening the slack (Phase 2 was budgeted ~2.5 hours; total now ~3.2 hours).
+- New `docs/perf-logs/baseline-runs.jsonl` is committed to `phase-2-iter-1` along with a regenerated `docs/perf-logs/baseline-summary.md`. Both files end up in `git ls-tree HEAD -- docs/perf-logs/`. **The verification step is mandatory** — Claude must run `git ls-tree HEAD -- docs/perf-logs/baseline-runs.jsonl` and confirm a blob entry is returned before moving to Iter-1 work.
+- If new numbers diverge from published values by more than the published noise floor (`runtime_ms` 8.7%, `decode_tps` 2.5%, `peak_rss_mib` 2.4%) for any task, log a follow-up decision (D-NNN) adjusting Phase 2 predictions and noting which write-up artifacts (interview-prep § 5 expected-outcomes table, methodology § 6 budget table, writeup-notes seeds) need revision before they ship.
+- Project CLAUDE.md gains a new "Artifact Persistence (CRITICAL — non-negotiable)" section with mandatory pre-PR and post-merge verification checkpoints. Specific named deliverables for this project are listed.
+- User-global CLAUDE.md (`C:/Users/chris/.claude/CLAUDE.md`) gains a "Verify Artifact Persistence" section that applies to all future projects, not just this one.
+- README's reproducibility section gains explicit language about which files must be committed, with a `git ls-tree` verification example for the relevant deliverables directory.
+- The Phase 3 write-up gains a third paired process-learning artifact: D-014 over-build, D-030 rung-name fabrication, D-031 unverified-artifact-persistence. The triplet is more valuable than any single instance — it lets the write-up argue that the project's verification discipline is *self-correcting under stress* rather than *infallible*. That is the more honest and more defensible claim, and the brief grades exactly that kind of decision-making transparency.
+
+**Revisit trigger:**
+
+- If the re-run produces dramatically different correctness numbers (e.g. T2 full-pass rate shifts from 50% to 0%), the agent's stochastic behavior is wider than the original 6 measurement runs sampled. Bump baseline from N=3 per session to N=5 and document. The split-modality framing seed in writeup-notes will need rewriting if this happens.
+- If, after the re-run, additional artifacts referenced by committed files are found missing in `git ls-tree`, treat each as its own correction entry. Do NOT batch — preserves the per-fork audit trail.
+- If the new CLAUDE.md "Artifact Persistence" rule produces false positives (verification overhead slows the work disproportionately), revisit the wording — but do **not** relax the rule itself. The rule is the tightest guardrail this project has against losing more measurement data, and tightening it cost this much already.
+
+---
+
+## D-032 [Execution/Baseline] — Pin Python dependencies in `requirements.txt`; commit it as a deliverable artifact — 2026-04-26
+
+**Context:** Immediately after D-031 logged the missing `baseline-runs.jsonl`, the user flagged a parallel reproducibility gap: the project depends on four Python packages (`psutil`, `pytest`, `pytest-json-report`, `ruff`) but no `requirements.txt` / `requirements.in` / `pyproject.toml` was committed. The README's install step was `uv pip install psutil pytest pytest-json-report ruff` with no version pins. Same root-cause family as D-031: a deliverable references something whose state isn't pinned in the repo. Different artifact (Python deps vs raw measurement data), same reproducibility consequence.
+
+The reproducibility stakes are highest for `ruff`: the rubric (`docs/methodology.md` § 1) scores 10 points when `ruff check <submission>` returns zero violations. Ruff adds, removes, and renames rules between minor versions, which means a different ruff version can produce different violation counts on the same agent submission. This shifts the **lint-pillar score** between iterations even when the code under test is unchanged — a methodologically invalid comparison if iters use different ruff versions. `psutil` is similarly exposed (RSS-sampling API has shifted across major versions, would shift `peak_rss_mib` numbers). `pytest` and `pytest-json-report` are less exposed but still worth pinning for stable test/aggregator behavior.
+
+**Options considered:**
+
+- **A (chosen):** Commit `requirements.txt` with `==` pins on the four direct dependencies. Let `uv pip install` resolve transitives per platform. Document in the file's header why the pins are exact (especially ruff). Update README install step. Add `requirements.txt` to CLAUDE.md § Artifact Persistence "Specific artifacts" list.
+- **B:** Commit a full lockfile (`uv pip freeze` output, ~10 lines including transitives like `colorama`, `pluggy`, `iniconfig`). Rejected because the full freeze is platform-flavored — `colorama` is a Windows-only pytest transitive and would fail to install on Linux/macOS reproducer machines. The methodology-critical packages (ruff, psutil) have no transitives that affect rubric scoring, so the additional pin coverage of a full lockfile buys little portability cost a lot.
+- **C:** Use a `pyproject.toml` with PEP 621 metadata + lockfile (`uv lock`). Rejected on YAGNI grounds — the project is not a packaged library and is not maintained beyond Phase 3 delivery. The four-line `requirements.txt` is the dumbest thing that works; PEP 621 + lockfile adds tooling overhead without solving any concrete reproducibility problem D-032 doesn't already address.
+- **D:** Use minor-version pins (`~=`) instead of exact pins (`==`). Rejected for ruff specifically — ruff has shipped breaking rule changes inside minor-version ranges; `~=0.15.0` could resolve to `0.15.99` with different lint behavior than `0.15.12`. The methodology demands exact pins for the lint-pillar input.
+
+**Decision:** Option A. `requirements.txt` lives at the repo root with `==` pins on `psutil==7.2.2`, `pytest==9.0.3`, `pytest-json-report==1.5.0`, `ruff==0.15.12` — the versions installed today via `uv pip install` into the project's `.venv`. The file's header comment explains the pinning rationale per package and notes the cross-platform-transitive caveat. README's install step changes from listing four package names to `uv pip install -r requirements.txt`. CLAUDE.md § Artifact Persistence "Specific artifacts" list extended to include `requirements.txt`.
+
+**Reasoning** (paraphrased from user): "another gap, we have no established requirements file for making our reproducible python environment." Direct, terse instruction; the gap was independently identified after D-031 and shares the same fix shape — pin what the deliverables depend on, commit the pin file, verify it's in `git ls-tree`. The user didn't elaborate further; the rationale for *why* exact pins (vs minor) and *why* direct-only (vs full lockfile) is mine, surfaced explicitly in the **Options considered** so the user can push back if my call differs from their preference. This is exactly the kind of judgment call the project's "ask, don't assume" rule wants captured rather than buried.
+
+**Expected consequence:**
+
+- Reproducer machines (and the post-#7 baseline re-run) get bit-exact ruff and psutil versions, which means the rubric's lint and resource pillars are stable across iterations.
+- A new direct-deps pin needs to be added every time the project picks up a new Python dependency — this is one more verification step at PR time, not a one-time fix. The CLAUDE.md § Artifact Persistence rule already covers this in principle ("every artifact referenced by a deliverable must be in git ls-tree"); requirements.txt joins the named-artifacts list explicitly.
+- Phase 1 baseline re-run after #7 will use these pinned versions. If the re-run's `baseline-summary.md` lint-pillar numbers differ from the originally-published values, ruff version drift between the original Phase 1 run and today is the most likely cause — investigate at re-run time and log a follow-up decision if confirmed.
+- Phase 3 write-up gains a small "we found and fixed two reproducibility gaps in the same session" framing artifact (D-031 + D-032). The pair makes the case that the project's discipline is detection-sensitive: gaps were caught before they shipped, even when they were latent for hours.
+
+**Revisit trigger:**
+
+- If the post-#7 baseline re-run produces lint-pillar numbers that differ materially from the published `baseline-summary.md`, ruff version drift is the most likely cause. Log a follow-up decision noting the version that produced the original numbers (if recoverable from session notes) versus the current pin.
+- If a Phase 2 iteration needs a new dependency (e.g. a profiling tool, a different aggregation library), update `requirements.txt` in the same commit that introduces the dependency — never in a separate "housekeeping" PR. Per the Artifact Persistence rule, the dep and the pin are the same artifact.
+- If we ever add Python source modules that get packaged or distributed (current state: scripts only, no library), reconsider Option C (`pyproject.toml`). For Phase 2 + Phase 3 scope as-defined, that's not anticipated.
+
+---
+
+## D-033 [Execution/Baseline] — Cap llama-server reasoning budget at 4096 tokens via `LLAMA_REASONING_BUDGET`; set in `make-baseline.ps1` wrapper — 2026-04-26
+
+**Context:** During the Phase 1 baseline re-run after D-031/D-032 hardening landed (commit `40efbbd`), session 1 produced **2 of 3 hard timeouts on T3** despite all configs being verifiably clean against HEAD (`git diff HEAD configs/ tasks/` returned empty), the openclaw container digest matching D-009 (`sha256:1e6e1b56...`), and the HF source revision matching R-015 (`2fc06364...`). Systematic regression, not stochastic clustering — the probability of 3-of-4 timeouts under the original 17% timeout rate is roughly 1.7%, well below noise.
+
+Investigation of `docs/perf-logs/_runtime/llama-server-session1.log` revealed:
+
+```
+reasoning-budget: activated, budget=2147483647 tokens
+```
+
+`INT_MAX`. The agent was running with effectively unlimited reasoning budget. The `thinkingDefault: medium` setting in `configs/openclaw.json` does **not** reach llama-server's `--reasoning-budget` CLI flag — there is a structural gap between openclaw's config layer and the underlying inference server's startup args. Phase 1's "happy" baseline data was running the same way; today's re-run got unlucky stochastically and surfaced the latent fragility. The `1/6` timeout rate observed in original Phase 1 is the same defect, with a smaller sample of bad outcomes.
+
+A diagnostic test with `LLAMA_REASONING_BUDGET=4096` (env var added at commit `40efbbd`, which appends `--reasoning-budget 4096` to llama-server's startup args) produced:
+
+```
+reasoning-budget: activated, budget=4096 tokens
+reasoning-budget: deactivated (natural end)
+```
+
+`(natural end)` means the agent's reasoning *finished on its own before hitting the cap*. The 4096 budget is room-to-spare on T3 (the hardest task), not Procrustean. The diagnostic T3 run completed in 182.9s (vs 600s timeouts pre-cap) with `tests_passed: 8/8` — the maximum possible functional score.
+
+**Options considered:**
+
+- **A (chosen):** Set `LLAMA_REASONING_BUDGET=4096` permanently as a Phase 1 baseline parameter. Apply the export at the **wrapper level** (`scripts/make-baseline.ps1`), before invoking `scripts/baseline.py`. Re-run Phase 1 baseline cleanly with the cap in place.
+- **B:** Sweep budgets (4096 → 8192 → 12288 → 16384) to find the optimal value. Rejected — `(natural end)` deactivation on the hardest task already proves the agent's natural reasoning needs are below 4096; raising the cap doesn't improve correctness, only opens the door for the runaway-thinking regression to recur. Anti-overengineering: don't run experiments to find a "better" answer when the data already shows the chosen answer is sufficient.
+- **C:** Accept the variance and don't cap. Rejected — empirically the variance includes 50%+ hard-timeout rates on T3 (today's session 1 + triage retry), which makes Phase 2 deltas un-attributable. Methodology requires reliable baseline.
+- **D:** Hardcode the default in `baseline.py` (e.g. `LLAMA_REASONING_BUDGET = os.environ.get(..., "4096")`). Rejected per user reasoning: *"agree on A, its part of the baseline paramaters which are in the wrapper, baseline.py is simply a generator"*. The harness is a generic measurement tool; baseline-specific methodology parameters belong in the canonical-run wrapper, not in the tool itself.
+
+**Decision:** Update `scripts/make-baseline.ps1` to set `$env:LLAMA_REASONING_BUDGET = "4096"` near the top of the script, before the harness invocations. Add an explanatory comment block citing D-033. The cap becomes part of the canonical Phase 1 baseline recipe; any Phase 2 iteration that needs a different cap sets the env var differently in its own invocation and logs a new decision entry.
+
+**Reasoning** (paraphrased + verbatim user voice): the user identified the architectural separation explicitly: *"its part of the baseline paramaters which are in the wrapper, baseline.py is simply a generator."* That framing is correct and load-bearing for Phase 2 — the wrapper is the methodology recipe; the harness is the executable engine. Wrapper-level placement means:
+
+1. Phase 2 iterations that need different budgets can set the env var differently in their own wrappers, without modifying `baseline.py` (the engine stays generic).
+2. The baseline's methodology surface is fully visible in `make-baseline.ps1` — anyone reading the wrapper sees both the session sequence AND the parameter set.
+3. Hardcoding the default at the harness layer would entangle "what the tool does" with "what the baseline measures," which the separation argument explicitly rejects.
+
+Empirically, 4096 is the right value because:
+
+- T3 (hardest, longest task) reached `(natural end)` deactivation before hitting the cap — confirms the agent's natural reasoning fits within the budget.
+- T1 and T2 are simpler / shorter tasks — they will fit within 4096 with even more headroom.
+- Below 4096 risks truncating legitimate reasoning on rare edge cases; above 4096 reopens the runaway-thinking failure mode.
+- The `(natural end)` signal is the empirical floor for "enough reasoning"; 4096 is just above that floor with comfortable margin.
+
+**Expected consequence:**
+
+- Phase 1 baseline re-run completes reliably (no T3 hard timeouts) once `make-baseline.ps1` exports the cap.
+- New `baseline-summary.md` numbers will differ from the originally-published values (currently in main's tree from PR #2), primarily because:
+  - T3 runtimes will be more consistent (no near-timeout outliers from runaway thinking).
+  - T3 lint scores will likely be more variable run-to-run, but for a *different* reason than Phase 1 (agent finishing reasoning on its own may produce both clean and unpolished code depending on stochastic decoding paths).
+  - `decode_tps`, `prefill_ms`, `peak_rss_mib` are unchanged at the inference layer (model and prompts are unchanged).
+- Phase 2 iterations inherit the cap by default — they will re-use the same wrapper pattern with iter-specific overrides where needed. Any iteration that explicitly varies the cap is its own methodology decision.
+- The published baseline numbers in main's tree become **historical reference**, not authoritative — they came from a configuration we now know was structurally non-deterministic on long tasks. The Phase 3 write-up should explicitly disclose this and report only the post-D-033 numbers as canonical Phase 1.
+- The `LLAMA_REASONING_BUDGET` env-var pattern is now load-bearing for Phase 2 iter wrappers (Iter-1/2/3/4 will likely each export this same value, possibly with iter-specific overrides if a future decision warrants).
+
+**Revisit trigger:**
+
+- If post-D-033 baseline shows `(natural end)` deactivation on every task → cap is fine, possibly slightly generous; may consider lowering for tighter behavior, but no rush.
+- If any task hits the 4096 cap (deactivation reason becomes "budget exhausted" rather than "natural end") AND quality drops → cap is too tight for that task; raise to next reasonable threshold (e.g. 6144 or 8192) and revisit budget choice.
+- If openclaw's `thinkingDefault` config eventually starts reaching llama-server (via newer image version), the env var becomes redundant — but the cap stays as a fail-safe even then.
+- If a Phase 2 iteration genuinely needs more than 4096 reasoning tokens (e.g. an explicit "let the agent think hard" comparison), set `LLAMA_REASONING_BUDGET` differently in that iter's invocation and log the deviation as a decision entry.
+- If the harness's `_next_session_log_path()` auto-numbering is fixed to incorporate `--session N` in the filename (currently a known UX wart, low priority), this entry doesn't change.
+
+---
+
+## D-034 [Execution/Cross] — Accept post-D-033 baseline as canonical Phase 1; acknowledge wider T3 noise floor as a Phase 2 interpretation constraint, not a measurement defect — 2026-04-26
+
+**Context:** After D-033 (reasoning-budget cap) eliminated the T3 hard-timeout failure mode, the Phase 1 baseline re-run produced clean data with no timeouts but a markedly wider T3 noise floor than the originally-published numbers (`runtime_ms` determinism delta 8.7% → 76.3%; `decode_tps` 0.6% → 53.8%). Originally-published Phase 1 numbers are now historical (pre-D-033 configuration). The question: accept the post-D-033 numbers as canonical or invest more sessions to tighten the noise estimate.
+
+The wider noise floor is dominated by Session 1's stochastic clustering of slow T3 retry-loop runs (564s, 484s, 194s); Session 2 is well-behaved (112s, 145s, 115s). Same task, same cap, same harness — different agent loop trajectories across sessions. The cap eliminated unbounded *thinking* but not multi-turn *retry* loops on T3.
+
+**Options considered:**
+
+- **A (chosen):** Accept post-D-033 baseline as canonical Phase 1. Acknowledge the wider T3 noise floor explicitly. Recalibrate Phase 2 prediction-checking thresholds: T1/T2 deltas claimable at original noise levels (~5–10%); T3 deltas need to clear ~75% runtime / ~55% `decode_tps` to be confidently attributable; smaller deltas reported with explicit "within-noise" caveats. The interaction term `Iter-3 − (Iter-1 + Iter-2)` interpreted with the wider noise band on T3.
+- **B:** Run 1–2 more baseline sessions to tighten T3 median estimates. Rejected — the wider noise floor is dominated by one session's clustering of slow retry-loop runs, not a structural measurement issue. Adding sessions would dilute that outlier at cost of ~25–50 minutes of measurement, which the project's 4-hour budget cannot absorb after the day's process-learning costs (D-031 + D-032 + D-033).
+- **C:** Switch to text-return contract (architectural change deferred earlier). Rejected for the same reason as before plus an updated argument: T2's stochastic API-confusion failures (set-vs-list bugs producing 0/5 on r2/r3 in session 2) are model behavior the file-write contract doesn't cause. The architectural change wouldn't fix those; it'd shift where they manifest.
+
+**Decision:** Accept post-D-033 baseline as canonical Phase 1. Phase 2 proceeds per the D-028 + D-029 plan with explicit acknowledgment of the recalibrated T3 noise floor. Phase 2 plan structure, vector selection (A+B isolation methodology), and the four iter cells (Iter-1 / Iter-2 / Iter-3 / Iter-4) are all unchanged. Only the *interpretation thresholds* shift.
+
+**Reasoning** (paraphrased + verbatim user voice): the user's framing locks the methodology shape: *"the goal is not to prove optimization gains, its to explore paths against a baseline. we have made substantial effort to eliminate variance in the baseline but have to accept model and hardware limitations set on us combined with project scope."*
+
+The brief's framing is path-exploration, not gain-proving — *"iteratively improve serving speed over at least 3 optimization iterations"* + *"evaluators are explicitly grading decision-making, not just the final speedup."* Under this framing, a wider noise floor is a *known operating condition* not a *measurement defect*. We documented every variance source we could control and capped the ones we couldn't (D-033). What remains is the empirical floor.
+
+The full set of variance-control work this project has executed (cited together so a reader of D-034 alone can audit the discipline):
+
+- D-010 + D-014: pinned llama.cpp tag and source revision so conversion is reproducible
+- D-009: Docker image digest pinned
+- D-023: thread cap at 8 for consumer-hardware representativeness
+- D-027: per-task aggregation (no cross-task averaging)
+- D-028: per-knob isolation methodology so iter deltas don't compound
+- D-031: Phase 1 raw data committed (post-loss recovery)
+- D-032: Python deps pinned (especially `ruff` for lint pillar stability)
+- D-033: server-side reasoning budget cap
+
+What's left is below this floor — CPU floating-point non-associativity, multi-threaded scheduling jitter, the agent's intrinsic stochastic failure modes, and the project's 4-hour budget cap. None of these are individually fixable within scope; together they set the noise floor we observe.
+
+**Expected consequence:**
+
+- Phase 2 measurements proceed with no plan changes from D-028 + D-029.
+- The interpretation thresholds for Phase 2 deltas update: T1/T2 metrics use original-style noise tolerance; T3 metrics use the post-D-033 wider noise floor.
+- The post-D-033 `baseline-summary.md` becomes the canonical Phase 1 reference. The originally-published `baseline-summary.md` (in `main`'s tree from PR #2) is recategorized as historical pre-D-033 data; the Phase 3 write-up should disclose this transition explicitly when comparing to those numbers.
+- Iter-3's determinism re-run (already specced in D-028) becomes especially informative: if Iter-3 session-to-session variance is *tighter* than Phase 1 baseline's wide T3 number, we have evidence that the wide floor was a Phase 1 sampling artifact, not a structural T3 property at this configuration. Either result is reportable and useful.
+- The Phase 3 write-up gains an explicit "what's claimable vs what's observable" methodology framing that the brief grades positively. Per `docs/writeup-notes.md`'s "Project framing: explore paths, not prove gains" paragraph, the methodology section should *open* with the Shape A vs Shape B distinction.
+
+**Revisit trigger:**
+
+- If Iter-3's determinism re-run shows much tighter session-to-session variance on T3 than Phase 1 baseline did, surface as evidence that the wide floor was a Phase 1-specific clustering artifact; consider whether the Phase 1 baseline summary needs an addendum.
+- If Phase 2 measurements consistently produce within-noise deltas on T3 across multiple iters, the rubric's runtime/resource pillars on T3 effectively become uninformative for Phase 2. Document this in the write-up; argue from T1/T2 + cross-task consistency instead.
+- If a future project expansion lifts the 4-hour budget cap, run additional baseline sessions to retroactively tighten the noise floor and produce cleaner Phase 2 attributions. Not anticipated within current scope.
+- If the agent's stochastic API-confusion failure mode on T2 (set vs list vs dict bugs) becomes visibly *worse* under Phase 2 quantization, that is itself a finding — it would empirically support the split-modality framing seed in writeup-notes (simple tasks tolerate aggressive quant; harder ones don't).
+

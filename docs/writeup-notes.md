@@ -331,15 +331,105 @@ A more efficient deployment is **split modality**: route simple tasks to a heavi
 
 (Companion note to D-029. Surfaces the over-build honestly so the Phase 3 write-up can discuss it as a process learning rather than burying it.)
 
-**What happened:** D-014 built a 4-rung GGUF quant ladder (Q8_0, Q5_K_M, Q4_K_M, Q3_K_M) before the iteration plan was scoped. The locked Phase 2 plan (D-028 + D-029) uses Q8_0 (baseline), Q4_K_M (Iter-1, Iter-3), and Q3_K_M (Iter-4) — three of the four rungs. **Q5_K_M was built and is not measured by any iteration.**
+**What happened:** D-014 built a 4-rung GGUF quant ladder (`Q8_0, Q6_K, Q5_K_M, Q4_K_M`) before the iteration plan was scoped. After D-030 (the correction entry that fixed an unrelated rung-naming error in D-029), the actual ladder grows to 5 rungs once `Q3_K_M` is added: `{Q8_0, Q6_K, Q5_K_M, Q4_K_M, Q3_K_M}`. The locked Phase 2 plan (D-028 + D-029, with rung names corrected by D-030) uses Q8_0 (baseline), Q4_K_M (Iter-1 + Iter-3), and Q3_K_M (Iter-4) — **three of the five rungs**. `Q6_K` and `Q5_K_M` are built but not measured by any iteration. Utilization: 60% (3 of 5).
 
-**Why it happened:** the build script (`scripts/build-gguf-ladder.ps1`) is parameterized — it loops over a list of quant levels. Adding two more entries to the list at D-014 time felt nearly free at the *script* level. The over-build was at the *invocation* level: choosing to actually run the conversion for Q5 and Q3 before any iteration plan justified them. Classic speculative-generality (CLAUDE.md anti-over-engineering: "parameterizing for a variant that doesn't exist yet").
+**Why it happened:** the build script (`scripts/build-gguf-ladder.ps1`) is parameterized — it loops over a `$Quants` array. Adding extra entries at D-014 time felt nearly free at the *script* level. The over-build was at the *invocation* level: choosing to run the conversion for Q6 and Q5 before any iteration plan justified them. Classic speculative-generality (CLAUDE.md anti-over-engineering: "parameterizing for a variant that doesn't exist yet").
 
 **What the recovery looks like:**
-- Q3_K_M repurposed from contingent probe to scheduled measurement (D-029) — converts ~50% of the over-build into real data.
-- Q5_K_M stays unused. Marginal cost was conversion runtime (~10 min) and ~0.6 GB of disk; engineering cost was zero (script invocation, not new code).
+- D-029 added Q3_K_M to the iteration plan as a quality-floor probe. D-030 (logged after the rung-name discrepancy was caught) added Q3_K_M to the build script — Q3 was claimed as already-built when in fact it wasn't, so the recovery has two halves: a measurement-plan addition (D-029) and a script-state correction (D-030).
+- `Q6_K` and `Q5_K_M` stay unused. Marginal cost was conversion runtime (~5–10 min per rung) and ~1.1 GB of disk between them; engineering cost was zero (array entries, not new code).
 - This note acknowledges the miss rather than retroactively trimming the ladder pretending it was always 3 rungs.
 
-**Why this paragraph belongs in the Phase 3 write-up:** the brief grades decision-making transparency, including process self-criticism. "We over-built the ladder, recovered most of it, acknowledge the miss" is a stronger framing than silently using 2 rungs and hoping no one asks why D-014 specced 4. The latter looks like sloppy planning; the former demonstrates the project's anti-over-engineering guardrails actually worked — they caught the miss in time to convert it into measurement, not just in time to feel bad about it.
+**Why this paragraph belongs in the Phase 3 write-up:** the brief grades decision-making transparency, including process self-criticism. "We over-built the ladder, recovered most of it, acknowledge the miss" is a stronger framing than silently using 2 rungs and hoping no one asks why D-014 specced 4. The latter looks like sloppy planning; the former demonstrates the project's anti-over-engineering guardrails actually worked — they caught the miss in time to convert part of it into measurement, not just in time to feel bad about it.
 
 **The lesson worth generalizing:** scope the iteration plan *before* invoking parameterized infrastructure. The script being right-sized doesn't justify running it speculatively. "What's the dumbest thing that would work?" applies to invocations, not just to the code itself.
+
+---
+
+## Companion process learning: unverified-premise propagation (D-030 caught it, paired with the D-014 over-build above) — 2026-04-26 [Doc Prep]
+
+(Captured at the time D-030 was logged. Documents a process miss separate from the over-build above but with the same root cause, useful as paired write-up material.)
+
+**What happened:** between D-028 and D-029, Claude referenced specific GGUF rung names (`Q3_K_M` as a member of the ladder) without ever grepping `scripts/build-gguf-ladder.ps1` to verify. The error originated in D-028's prose, propagated forward into D-029, the over-build retro paragraph above, the body of GitHub Issue #6, and `docs/interview-prep.md` § 2 + § 5. It was caught only when the rebuilt artifacts at `I:/ai/open-claw-agent-models/` were listed and `Q3_K_M` was visibly absent. D-030 is the correction record.
+
+**Root cause:** identical to the D-014 over-build above — assuming infrastructure state without verifying. In the over-build case, Claude assumed extra rungs were "free to build, might as well" without scoping the plan first. In this case, Claude assumed the ladder contained a rung that wasn't there and propagated the assumption forward. Both are the same failure mode: decisions resting on unverified premises about artifact state.
+
+**Why both belong in the Phase 3 write-up together:** they're not redundant — they're two instances of the same discipline gap, caught at two different points by two different mechanisms (anti-over-engineering guardrails for the first, artifact-listing verification for the second). Together they make the case that the project's verification habits work, and that the failures are honestly disclosed when they happen rather than buried. The brief grades exactly this kind of transparent self-criticism.
+
+**Generalizable lesson:** when a decision rests on a claim about *what artifacts exist* or *what infrastructure does*, verify the claim against the source (script contents, file listings, API responses) before logging the decision. The cost of a 5-second grep is far less than the cost of a downstream correction entry.
+
+---
+
+## Companion process learning #2: implementation-vs-decision drift (caught at make-baseline run-time, paired with D-029) — 2026-04-26 [Doc Prep]
+
+(Captured at the time the baseline re-run kicked off after D-031/D-032 hardening landed. Documents a process miss adjacent to the previous unverified-premise misses but with a different failure mode.)
+
+**What happened:** when D-029 relocated the GGUF artifact path from `<repo>/.models/qwen3.5-0.8b-gguf/` to `I:/ai/open-claw-agent-models/`, the build script (`scripts/build-gguf-ladder.ps1`) was updated to write to the new location, but `scripts/baseline.py`'s hardcoded model path was not updated. The drift was not caught at D-029-time, D-031-time, or D-032-time. It surfaced only when the user actually ran `make-baseline.ps1` and `_start_llama_server` failed with `FileNotFoundError` against the old `<repo>/.models/qwen3.5-0.8b-gguf/qwen3.5-0.8b-q8_0.gguf` path.
+
+**Root cause:** different from the D-014 / D-030 / D-031 unverified-premise pattern. Here the decision was logged correctly and one downstream artifact (the build script) was updated. But a *second* downstream artifact (the harness) was overlooked because the decision's "Expected consequence" field did not enumerate every code site that referenced the old path. Implementation-vs-decision drift, not unverified-premise.
+
+**Why this isn't its own D-NNN:** the underlying decision (D-029) is correct and unchanged. The fix — update `_start_llama_server` to use `LLAMA_MODEL_PATH` env var (following the existing `LLAMA_SERVER_BINARY` / `LLAMA_THREADS` pattern), defaulting to the relocated path — is "complete the implementation per the existing decision." That is bug-fix territory, not a new fork. The decision-log discipline is for forks; the bug fix gets a clean commit referencing D-029, and this paragraph captures the pattern as a fourth process-learning note.
+
+**Generalizable lesson:** a decision's **Expected consequence** field should enumerate every code site / config / doc that the decision affects, not just summarize the change at a high level. Future decisions that move file paths (or change naming schemes, or reorganize directories) should include a `grep` audit list in the **Expected consequence** field — "the following files reference `<old-path>` and must be updated: ...". This converts the post-decision verification from "remember everywhere" to "follow the audit list," which is exactly the kind of mechanical step that survives time pressure.
+
+**Where this slots in the Phase 3 write-up:** as a *fourth* paired item with the D-014 over-build retro + D-030 rung-name fabrication retro + D-031 missing-JSONL retro. The four together make the process-learning section more substantial than any single instance — they argue that the project's verification habits handle multiple distinct failure modes (unverified-premise × 3 + implementation-drift × 1), and that each was caught and corrected within the same session it surfaced.
+
+---
+
+## Companion process learning #3: configs that don't compose (caught during baseline re-run; fix at D-033) — 2026-04-26 [Doc Prep]
+
+(Fifth process-learning paragraph in this file. Captured at the time D-033 logged the unbounded-reasoning fix. Distinct from the four prior failure modes — over-build, unverified-premise, implementation-drift, missing-artifact.)
+
+**What happened:** the original Phase 1 baseline measurement, the post-PR-#2 re-run, and the diagnostic triage all ran with `reasoning-budget: activated, budget=2147483647 tokens` (INT_MAX) on the llama-server side. The `thinkingDefault: medium` setting in `configs/openclaw.json` did not propagate to llama-server's `--reasoning-budget` CLI flag. Each layer "looked correct" in isolation: the brief asked for medium thinking, the openclaw config set `thinkingDefault: medium`, openclaw 2026.4.23's docs mentioned the field was supported, and llama-server defaulted to its own (very permissive) reasoning behavior. Nothing flagged that the propagation between openclaw and llama-server was missing.
+
+**Why it took until day-2 to surface:** Phase 1 produced workable baseline numbers despite the unbounded reasoning because the agent's *natural* reasoning length on T1/T2 fit comfortably within the 600s harness wall, and T3's runaway-thinking only fired on ~17% of measurement runs (1 timeout in 6). The same defect was always there; it took a re-run with slightly different stochastic agent behavior to push the timeout rate from 17% to 67% and force a deeper investigation.
+
+**Root cause** (different from prior process-learnings): not unverified-premise, not implementation drift, not missing artifact. **Configs that don't compose.** Each layer's documentation said the right thing in isolation; nothing tested that the value actually propagated through to the runtime layer where it was supposed to take effect.
+
+**Why the verification habit didn't catch it earlier:** the project's verification discipline (CLAUDE.md "Artifact Persistence" + the four prior process-learning paragraphs) emphasizes *file-level* verification — `git ls-tree`, file-content `grep`, etc. The unbounded-reasoning gap was *behavioral*: it manifested only as a wire-level state in llama-server's runtime log. There's no `git ls-tree HEAD -- reasoning-budget` to run. The check that catches this is **"inspect the wire-level log to verify runtime parameters match config-file aspirations"** — and that habit wasn't on the project's checklist before this incident.
+
+**The fix that worked:** D-033 added `LLAMA_REASONING_BUDGET=4096` at the wrapper layer (`scripts/make-baseline.ps1`), which appends `--reasoning-budget 4096` to llama-server's startup args. Server-side fail-closed cap. The wrapper-layer placement was a deliberate architectural choice (per user voice in D-033) — methodology parameters live in the wrapper; the harness is a generic measurement engine. Confirmed empirically by `reasoning-budget: activated, budget=4096 tokens` + `(natural end)` deactivation in the next llama-server log, and by T3 dropping from 600s timeouts to 182.9s clean completions.
+
+**Generalizable lesson:** when a configuration value crosses multiple layers (config file → application → underlying runtime), verify the value at the **runtime layer**, not just at the config-file layer. Logging like `n_threads = 8 / 32` and `reasoning-budget: activated, budget=N` from llama-server is *the source of truth* for what the runtime is doing — config values are aspirational; wire-level logs are authoritative. Add this to the project's verification checklist alongside the file-level checks.
+
+**Where this slots in the Phase 3 write-up:** as a *fifth* paired process-learning item. The full set is now: D-014 over-build (unverified-premise / scope), D-030 rung-name fabrication (unverified-premise / facts), D-031 missing JSONL (unverified-premise / artifact), D-029 implementation drift (consequence-incomplete), D-033 config-that-doesn't-compose (cross-layer propagation gap). **Five distinct failure modes, all caught and corrected within the same session window.** The breadth of failure modes makes the case stronger than any single instance — the project's verification discipline isn't infallible (the gaps were latent for hours to days), but it is *self-correcting under stress*, and it captures the failures honestly rather than burying them. The brief grades exactly that kind of methodology transparency.
+
+---
+
+## Project framing: explore paths, not prove gains — 2026-04-26 [Doc Prep]
+
+(Captured at the time the post-D-033 baseline was accepted as canonical, before Phase 2 starts. User-voice framing for the Phase 3 write-up's interpretation section.)
+
+**User-voice quote:** *"the goal is not to prove optimization gains, its to explore paths against a baseline. we have made substantial effort to eliminate variance in the baseline but have to accept model and hardware limitations set on us combined with project scope."*
+
+This framing distinguishes two project shapes:
+
+**Shape A — proving optimization gains.** Requires tight baselines, narrow noise floors, statistically defensible per-iteration deltas. The deliverable is *"X technique gives Y% speedup with Z% confidence."*
+
+**Shape B — exploring paths against a baseline.** Requires a baseline stable enough to use as a reference point, methodology consistent enough to attribute observed deltas to specific knobs, and honest documentation of what's measurable vs. what's swamped by variance. The deliverable is *"we explored these axes; here's what we observed; here's what stayed inside noise; here's what we can claim."*
+
+The brief asks for **Shape B** explicitly: *"iteratively improve serving speed over at least 3 optimization iterations"* + *"evaluators are explicitly grading decision-making, not just the final speedup."* With this framing locked in, the post-D-033 baseline's wider T3 noise floor isn't a methodology failure — it's the empirical floor that defines what's *claimable* vs *observable* on T3 specifically.
+
+### Variance sources we *acted on*
+
+- Pinned llama.cpp tag (D-010, D-014)
+- Pinned HF model revision (R-015) — even though build script doesn't enforce `--revision`, the cache metadata confirms today's build pulled the same revision as Phase 1
+- Pinned Docker image digest (D-009)
+- Capped reasoning budget to eliminate runaway-thinking timeouts (D-033)
+- Pinned Python deps for rubric-affecting packages (D-032)
+- Per-knob isolation methodology (D-028) so cross-iteration noise doesn't compound
+- Hard cap on consumer-class thread count (D-023) so iteration deltas don't conflate with hardware utilization shifts
+
+### Variance sources we *have to accept*
+
+- CPU floating-point non-associativity → greedy decoding still varies between runs because float-add ordering is thread-schedule-dependent
+- Multi-threaded matrix-multiply scheduling → adds non-determinism even with fixed seed
+- The agent's stochastic API-confusion failure mode (set vs list vs dict) → real variance contributor on T2 specifically; not introduced by anything we did
+- Multi-turn agent loop retry behavior → bounded by the reasoning cap (D-033) but not eliminated; long retry chains still drag runtime
+- 4-hour project budget → can't run N=10+ sessions to drive medians arbitrarily tight
+
+### How the Phase 3 write-up should open its methodology section
+
+The methodology section should open with the Shape A vs Shape B distinction. *"We are not proving gains; we are exploring axes."* This reframes the wider T3 noise floor from a deficiency into a *known operating condition we adapted to*. It also primes the reader for the per-task differential interpretation (T1/T2 deltas claimable cleanly, T3 deltas reported with explicit noise-band caveats).
+
+The five process-learning paragraphs above + this framing paragraph + D-034's calibration update together make the methodology section a stronger artifact than any single absolute speedup number could be. That's the brief's grading axis.

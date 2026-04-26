@@ -8,9 +8,20 @@ submissions/
 # llama-server diagnostic logs and openclaw raw JSON (local-only)
 docs/perf-logs/_runtime/
 
+# NOTE: docs/perf-logs/*.jsonl and docs/perf-logs/*.md ARE intentionally tracked
+# and must be committed (D-031 + CLAUDE.md "Artifact Persistence"). Phase 1 lost
+# baseline-runs.jsonl because it was in the working tree but never `git add`-ed;
+# do not exclude or untrack these files. The _runtime/ subdirectory above is
+# the only intentional exclusion under perf-logs/.
+
 # Model artifacts produced by scripts/build-gguf-ladder.ps1 (D-014)
-# — large binary GGUFs, source clones, Python venvs. Never commit.
+# - large binary GGUFs, source clones, Python venvs. Never commit.
 .models/
+
+# Catch accidental in-repo models/ directories (e.g. misconfigured tools
+# or new contributors who don't know the convention). The canonical GGUF
+# location is I:\ai\open-claw-agent-models\ outside the repo (D-029).
+models/
 
 # OS cruft
 .DS_Store

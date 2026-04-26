@@ -15,28 +15,28 @@ Median, min, and max per session. Units: `runtime_ms` and `prefill_ms` in millis
 
 | Metric | S1 Median | S1 Min | S1 Max | S2 Median | S2 Min | S2 Max |
 |---|---:|---:|---:|---:|---:|---:|
-| runtime\_ms | 58547.0 | 55437.0 | 61750.0 | 56454.0 | 55625.0 | 56703.0 |
-| decode\_tps | 40.3 | 39.5 | 40.4 | 40.4 | 39.8 | 40.8 |
-| peak\_rss\_mib | 1584.7 | 1546.8 | 1591.0 | 1549.7 | 1546.8 | 1550.4 |
-| prefill\_ms | 245.0 | 241.7 | 318.2 | 293.9 | 280.1 | 328.0 |
+| runtime\_ms | 63922.0 | 60391.0 | 64750.0 | 59093.0 | 58985.0 | 59641.0 |
+| decode\_tps | 35.5 | 31.7 | 37.5 | 39.3 | 35.6 | 39.6 |
+| peak\_rss\_mib | 1529.8 | 1529.4 | 1551.8 | 1548.9 | 1541.1 | 1549.0 |
+| prefill\_ms | 338.1 | 296.6 | 401.2 | 359.0 | 301.7 | 375.4 |
 
 ### Task T2
 
 | Metric | S1 Median | S1 Min | S1 Max | S2 Median | S2 Min | S2 Max |
 |---|---:|---:|---:|---:|---:|---:|
-| runtime\_ms | 79172.0 | 65109.0 | 99375.0 | 72266.0 | 71672.0 | 76797.0 |
-| decode\_tps | 36.6 | 36.4 | 38.6 | 35.7 | 35.2 | 39.4 |
-| peak\_rss\_mib | 1594.4 | 1575.4 | 1594.4 | 1613.7 | 1577.5 | 1725.8 |
-| prefill\_ms | 449.5 | 360.6 | 1095.0 | 1082.2 | 833.4 | 1124.3 |
+| runtime\_ms | 101250.0 | 72735.0 | 526469.0 | 75250.0 | 70344.0 | 75922.0 |
+| decode\_tps | 34.7 | 22.0 | 36.1 | 36.8 | 33.7 | 37.4 |
+| peak\_rss\_mib | 1669.1 | 1612.3 | 2078.3 | 1570.5 | 1570.3 | 1571.8 |
+| prefill\_ms | 525.4 | 404.3 | 873.7 | 1340.6 | 406.2 | 1816.2 |
 
 ### Task T3
 
 | Metric | S1 Median | S1 Min | S1 Max | S2 Median | S2 Min | S2 Max |
 |---|---:|---:|---:|---:|---:|---:|
-| runtime\_ms | 137562.0 | 125422.0 | 588109.0 | 125656.0 | 93047.0 | 600031.0 |
-| decode\_tps | 34.4 | 27.4 | 34.8 | 34.6 | 32.9 | 35.3 |
-| peak\_rss\_mib | 1640.0 | 1636.3 | 1906.1 | 1679.7 | 1672.3 | 1680.6 |
-| prefill\_ms | 4740.8 | 436.1 | 7447.4 | 3850.6 | 2128.6 | 5964.6 |
+| runtime\_ms | 484250.0 | 194172.0 | 564797.0 | 114937.0 | 112344.0 | 145156.0 |
+| decode\_tps | 22.5 | 22.1 | 34.2 | 34.6 | 32.5 | 34.8 |
+| peak\_rss\_mib | 2082.0 | 2081.8 | 2083.6 | 1862.7 | 1617.6 | 1870.0 |
+| prefill\_ms | 1495.3 | 442.9 | 1710.1 | 4782.9 | 1354.5 | 4901.1 |
 
 ---
 
@@ -48,9 +48,9 @@ Both rates are per-task only — never aggregated across tasks.
 
 | Task | TC Pass Rate (combined) | Full-Pass Rate (combined) | TC Pass S1 | TC Pass S2 | Full-Pass S1 | Full-Pass S2 |
 |---|---:|---:|---:|---:|---:|---:|
-| T1 | 83.3% | 83.3% | 66.7% | 100.0% | 66.7% | 100.0% |
-| T2 | 76.7% | 50.0% | 93.3% | 60.0% | 66.7% | 33.3% |
-| T3 | 63.4% | 0.0% | 66.7% | 58.8% | 0.0% | 0.0% |
+| T1 | 100.0% | 100.0% | 100.0% | 100.0% | 100.0% | 100.0% |
+| T2 | 60.0% | 50.0% | 100.0% | 33.3% | 66.7% | 33.3% |
+| T3 | 48.8% | 16.7% | 58.8% | 41.7% | 33.3% | 0.0% |
 
 ---
 
@@ -60,12 +60,12 @@ Delta = `|S1_median − S2_median| / S1_median × 100`. Reported for reference o
 
 | Metric | T1 |S1−S2|/S1 % | T2 |S1−S2|/S1 % | T3 |S1−S2|/S1 % |
 |---|---:|---:|---:|
-| runtime\_ms | 3.6% | 8.7% | 8.7% |
-| decode\_tps | 0.2% | 2.5% | 0.6% |
-| peak\_rss\_mib | 2.2% | 1.2% | 2.4% |
+| runtime\_ms | 7.6% | 25.7% | 76.3% |
+| decode\_tps | 10.7% | 6.1% | 53.8% |
+| peak\_rss\_mib | 1.2% | 5.9% | 10.5% |
 
 ---
 
 ## Observed Noise Floor
 
-The largest session-to-session swing in **runtime\_ms** is **8.7%** (task T2). For **decode\_tps** it is **2.5%** (task T2). For **peak\_rss\_mib** it is **2.4%** (task T3). Phase 2 iteration deltas must exceed these values to be claimable as real improvements rather than measurement noise. All three metrics should be consulted together; a 2% runtime gain that falls below the runtime noise floor is not reportable without a second confirming session.
+The largest session-to-session swing in **runtime\_ms** is **76.3%** (task T3). For **decode\_tps** it is **53.8%** (task T3). For **peak\_rss\_mib** it is **10.5%** (task T3). Phase 2 iteration deltas must exceed these values to be claimable as real improvements rather than measurement noise. All three metrics should be consulted together; a 2% runtime gain that falls below the runtime noise floor is not reportable without a second confirming session.

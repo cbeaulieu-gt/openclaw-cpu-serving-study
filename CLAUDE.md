@@ -175,6 +175,53 @@ This rule applies to new entries and to any older entries that get cited in the 
 - The assignment caps effort at ~4 hours. If a rabbit hole threatens that budget, surface it to the user and log the trade-off as a decision.
 - Do not invent new deliverables beyond those listed in Phase 3 of the brief (write-up, configs/scripts, perf logs, README) unless the user explicitly asks.
 
+## Artifact Persistence (CRITICAL — non-negotiable)
+
+This rule exists because `D-031` documented the third unverified-premise process miss in a single session. PR #2 shipped `docs/perf-logs/baseline-summary.md` referencing data in `docs/perf-logs/baseline-runs.jsonl` — but the JSONL itself was never `git add`-ed. The published summary's underlying data was lost when the originating worktree was cleaned up. That is a methodology-load-bearing failure. Phase 2's entire experimental plan (D-028) was anchored to numbers that could not be reproduced. This rule has teeth, and they are intentional.
+
+**Every artifact referenced by a committed file MUST itself be in git history.** Period. No exceptions for "temporary," "small," "regenerable," or "obvious" artifacts. If a script reads it, a doc summarizes it, a config points at it, or a decision entry cites a number derived from it — it must be in `git ls-tree`.
+
+### The three checkpoints
+
+1. **Pre-PR-creation (Claude must execute this before opening any PR):**
+   - List every file the PR's deliverables reference (scripts, JSONLs, summaries, configs, manifests, fixtures, prompts, etc.).
+   - Run `git diff main...HEAD --stat` and reconcile: every file in the reference list must appear in the diff, OR be already in `main` and unchanged.
+   - If a referenced file is in the working tree but not in `git diff` output, **`git add` it now** before opening the PR.
+
+2. **Post-merge audit (Claude must execute this immediately after a PR merges to main, before claiming the issue is "done"):**
+   - For every artifact named in the merged PR's body, run `git ls-tree main -- <path>` and confirm a blob entry is returned.
+   - Any missing path is a methodology incident. Log a `D-NNN` decision entry, halt downstream work that depends on the artifact, and restore or regenerate it before proceeding.
+
+3. **Decision-log artifact references (Claude must execute this as part of every `D-NNN` entry that cites an artifact):**
+   - If a decision's **Reasoning** or **Expected consequence** references a file by path, the entry's **Context** must include a one-line "verified at `git ls-tree HEAD -- <path>` returns blob" check.
+   - This is the smallest-possible verification step (5 seconds) and prevents D-030/D-031 style fabrications from compounding through the log.
+
+### Specific artifacts subject to this rule for this project
+
+These are the named deliverables. Each must be in `git ls-tree main` before any PR claiming to "complete" the relevant phase merges:
+
+- `docs/perf-logs/baseline-runs.jsonl` — Phase 1 raw measurement data
+- `docs/perf-logs/baseline-summary.md` — Phase 1 aggregated summary
+- `docs/perf-logs/iter-N-summary.md` — Phase 2 per-iter aggregated summaries (one per iter)
+- `docs/decisions.md`, `docs/methodology.md`, `docs/references.md`, `docs/writeup-notes.md`, `docs/interview-prep.md` — decision and methodology documents
+- `configs/openclaw.json`, `configs/openclaw-iter-N.json` — per-iter agent configs
+- `configs/workspace-template/*.md` — canonical workspace files
+- `scripts/baseline.py`, `scripts/aggregate_baseline.py`, `scripts/build-gguf-ladder.ps1` — measurement harness, aggregator, ladder builder
+- `tasks/t1.txt`, `tasks/t2.txt`, `tasks/t3.txt` — frozen task prompts
+- `tests/test_t1.py`, `tests/test_t2.py`, `tests/test_t3.py` — hidden test suites
+- `tests/test_aggregate_baseline.py`, `tests/test_baseline_harness.py`, `tests/conftest.py` — verification tests
+- `README.md` — reproducibility runbook
+- `requirements.txt` — pinned Python dependencies for the harness, aggregator, and tests (D-032). Most reproducibility-critical pin: `ruff` (rule changes between minor versions shift the rubric's lint-pillar score).
+- `.gitignore` — must NOT exclude any of the above
+
+GGUF binaries (`*.gguf`) at `I:/ai/open-claw-agent-models/` are the **single explicit exception** — they're large binaries, regenerable from `scripts/build-gguf-ladder.ps1` + the SHA-256 manifest, and live outside the repo by design (D-029, D-030). The manifest itself (`I:/ai/open-claw-agent-models/sha256-manifest.txt`) is also outside the repo but the build script's `$Quants` array (which determines the manifest's contents) is in `git ls-tree`. That chain of derivability is what makes the binaries safe to exclude.
+
+### How pushback happens
+
+- If Claude is about to claim a PR is ready to merge, and any artifact in the reference list is unverified, Claude must **stop**, run the verification, and either fix or surface the issue before proceeding.
+- If the user proposes merging a PR without the verification done, Claude pushes back bluntly: "I haven't verified `<path>` is in this PR's diff. Run `git diff --stat` first?"
+- This rule does not have a "small" exemption. The miss that produced D-031 was a single 36 KB JSONL — small enough to feel inconsequential, load-bearing enough that losing it cost ~66 minutes of measurement re-run plus a session of methodology hardening.
+
 ## Anti-Over-Engineering Guardrails (MANDATORY)
 
 The user has identified a personal tendency toward over-engineering and has explicitly asked for guardrails on this project. Both Claude and the user are subject to these rules; Claude is expected to **push back bluntly** when either party drifts into scope creep — soft suggestions get ignored under time pressure (see D-003).

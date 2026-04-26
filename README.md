@@ -32,22 +32,25 @@ Linux/macOS reviewers: pull the equivalent `linux-x64.tar.gz` or `macos-*.zip` a
 
 ### 3. Build the Qwen3.5-0.8B GGUF ladder
 
+Run from the repo root (or any worktree):
+
 ```powershell
-cd I:\ai\open-claw-agent\.worktrees\phase-1-baseline
 .\scripts\build-gguf-ladder.ps1
 ```
 
-This downloads `Qwen/Qwen3.5-0.8B` from HuggingFace (revision `2fc06364715b967f1860aea9cf38778875588b17`, R-015), converts BF16 → F16 → Q8_0/Q6_K/Q5_K_M/Q4_K_M GGUFs using the pinned llama.cpp b8922 conversion tools, and writes outputs + a SHA256 manifest to `.models/qwen3.5-0.8b-gguf/`. Takes ~3–5 min on a recent CPU. Sizes: F16 1.52 GB, Q8_0 812 MB, Q6_K 630 MB, Q5_K_M 585 MB, Q4_K_M 528 MB.
+This downloads `Qwen/Qwen3.5-0.8B` from HuggingFace (revision `2fc06364715b967f1860aea9cf38778875588b17`, R-015), converts BF16 to F16 to Q8_0/Q6_K/Q5_K_M/Q4_K_M GGUFs using the pinned llama.cpp b8922 conversion tools, and writes the final quantized GGUFs + a SHA256 manifest to `I:\ai\open-claw-agent-models\` (the default `OutputDir`). Ephemeral build artifacts (source clone, venv, F16 intermediate) go to `.models/` inside the worktree and are gitignored. Takes ~3-5 min on a recent CPU. Sizes: F16 1.52 GB, Q8_0 812 MB, Q6_K 630 MB, Q5_K_M 585 MB, Q4_K_M 528 MB.
 
 **Why rebuild rather than download:** D-014 self-converts the ladder using a pinned llama.cpp version so the conversion math is reproducible from one tagged source. The script's outputs match `bartowski/Qwen_Qwen3.5-0.8B-GGUF` byte-for-byte at matching quants (writeup-notes 2026-04-25 § Build outcome) — that match is itself a side-quest validation that the conversion is deterministic.
 
 ### 4. Install Python runtime dependencies
 
 ```powershell
-uv pip install psutil pytest pytest-json-report ruff
+uv pip install -r requirements.txt
 ```
 
-`uv pip` is preferred; standard `pip` works too. The harness errors at startup with a clear install hint if any are missing.
+`requirements.txt` pins direct deps to specific versions (D-032) — most importantly `ruff`, whose rule changes between minor versions can shift the rubric's lint-pillar score. `uv pip` is preferred; standard `pip` works too. The harness errors at startup with a clear install hint if any are missing.
+
+**Cross-platform note:** the direct-deps pins are platform-agnostic but transitive resolution differs between OSes (e.g. `colorama` is pulled on Windows only). After install, `uv pip freeze` should show the four pinned packages plus a small transitive set. If any of the four direct versions differ from `requirements.txt`, the install picked up something newer than the rubric was calibrated against — investigate before running measurements.
 
 ## Running the Phase 1 baseline
 
@@ -86,7 +89,36 @@ Same shape. After both sessions: median-of-session-1 vs median-of-session-2 shou
 
 ### Step 4 — Aggregation + summary
 
-After both sessions complete, the JSONL log has all 24 measurement rows + 6 warm-ups. The aggregation script (computing medians, runtime/resource scores, noise floor, summary table) is built against the actual data — see `docs/perf-logs/baseline-summary.md` once it lands.
+After both sessions complete, the JSONL log has all 24 measurement rows + 6 warm-ups. Run the aggregation script:
+
+```powershell
+uv run python scripts\aggregate_baseline.py
+```
+
+This regenerates `docs/perf-logs/baseline-summary.md` from the JSONL. See the file for medians, runtime/resource scores, noise floor, and per-task correctness rollups.
+
+### Step 5 — Verify artifact persistence (MANDATORY — see CLAUDE.md "Artifact Persistence")
+
+Per `CLAUDE.md` § Artifact Persistence (D-031), before claiming Phase 1 is complete, run:
+
+```powershell
+git ls-tree HEAD -- docs/perf-logs/baseline-runs.jsonl
+git ls-tree HEAD -- docs/perf-logs/baseline-summary.md
+```
+
+Both commands must return a blob entry (a line containing the filename + a SHA hash). If either returns empty, the file is in the working tree but **not committed** — `git add` and re-commit before claiming Phase 1 is done. This step exists because PR #2 originally shipped without `baseline-runs.jsonl`, and the loss of that data triggered a full re-run plus a session of methodology hardening (D-031). Do not skip this verification.
+
+## Shortcut: `scripts/make-baseline.ps1`
+
+`scripts/make-baseline.ps1` automates Steps 1-5 above (session 1, session 2, aggregation, commit, and the mandatory git ls-tree artifact-persistence verification). Run it from any directory:
+
+```powershell
+.\scripts\make-baseline.ps1
+```
+
+The script pauses between sessions with a `Read-Host` prompt so you can inspect session 1 medians before committing to session 2 — this pause is intentional and methodology-mandated (see D-018). The script is **not fully unattended**; you press Enter to continue.
+
+The manual sequence above remains canonical for cases where you want to run only one session, debug between steps, use a different commit message, or reproduce a single step in isolation. The wrapper is for the common case: a clean re-run from scratch.
 
 ## Output structure
 
@@ -102,13 +134,15 @@ Submissions and runtime logs are deliberately not committed — they're large, r
 
 ## Cross-platform and hardware-tuning env vars
 
-The harness reads three optional env vars at startup:
+The harness reads four optional env vars at startup:
 
 | Env var | Default | Purpose |
 |---|---|---|
 | `LLAMA_SERVER_BINARY` | `C:/tools/llama.cpp/b8922/llama-server.exe` | Path to the llama-server executable. Override on Linux/macOS or non-default Windows installs. |
 | `LLAMA_THREADS` | `8` | `-t` threads for token decode. Capped at 8 for consumer-hardware representativeness per **D-023**. Override for Phase 2 hardware-tuning iterations or platform differences. |
 | `LLAMA_THREADS_BATCH` | `8` | `-tb` threads for prompt eval / batch processing. Kept independent of `LLAMA_THREADS` so Phase 2 can test "more prefill threads, fewer decode threads" variants. |
+| `LLAMA_MODEL_PATH` | `I:\ai\open-claw-agent-models\qwen3.5-0.8b-q8_0.gguf` | Path to the GGUF model file llama-server loads. Default points at the Phase 1 baseline (Q8_0 weights at the relocated D-029 path). Phase 2 iters override per their config: Iter-1 → Q4_K_M GGUF, Iter-4 → Q3_K_M GGUF, etc. |
+| `LLAMA_REASONING_BUDGET` | _unset_ (effectively unlimited) | Optional cap on per-request reasoning tokens. Adds `--reasoning-budget <N>` to llama-server startup. Phase 1 baseline runs with this unset to preserve original behavior. Diagnostic / Phase 2 runs may set it to bound runaway thinking (observed default `INT_MAX` in Phase 1 re-run logs). |
 
 Example for Linux/macOS or for a hardware-tuning iteration:
 
@@ -116,6 +150,7 @@ Example for Linux/macOS or for a hardware-tuning iteration:
 export LLAMA_SERVER_BINARY=/path/to/llama-server
 export LLAMA_THREADS=16            # e.g. exploring upper-bound consumer hardware
 export LLAMA_THREADS_BATCH=16
+export LLAMA_MODEL_PATH=/path/to/qwen3.5-0.8b-q8_0.gguf
 python scripts/baseline.py --session 1
 ```
 
@@ -134,6 +169,26 @@ Any non-default env var values used during a measurement run **must be documente
 | `docs/writeup-notes.md` | User-voiced narrative scratch for Phase 3 — observations, lessons learned, AI-tool disclosure |
 | `docs/Take_home_assignment_Intel.pdf` | Original brief (the authoritative spec) |
 | `docs/Take_home_assignment_Intel.txt` | Plain-text extraction of the brief (note: drops PDF hyperlink annotations) |
+
+## GGUF artifact location
+
+Quantized GGUFs live **outside the repo** at `I:\ai\open-claw-agent-models\` (Windows) by convention. The build script defaults to this path via the `-OutputDir` parameter.
+
+**Why outside the repo:** During Phase 1, the ladder was built inside `.worktrees/phase-1-baseline/` (via the old `OutputRoot` default). When that worktree was removed after the Phase 1 PR merged, the GGUFs were lost with it. Decoupling the final GGUF location from the git branch lifecycle prevents this from recurring (D-029 process learning).
+
+**Rebuild:** run `.\scripts\build-gguf-ladder.ps1` from any worktree. The script is idempotent — it skips steps whose outputs already exist in `OutputDir`. The F16 intermediate and other ephemeral artifacts stay in `.models/` inside the worktree (gitignored); only the deliverable GGUFs go to `OutputDir`.
+
+**Reproducers on other systems:** pass `-OutputDir <some-absolute-path>` to `scripts/build-gguf-ladder.ps1`. The llama-server launch command (managed by `scripts/baseline.py` via the `LLAMA_SERVER_BINARY` env var) takes the GGUF path as a CLI argument at server-start time — update the env var or the harness config for your path.
+
+```powershell
+# Example: non-default GGUF location on another machine
+.\scripts\build-gguf-ladder.ps1 -OutputDir D:\models\open-claw-agent
+$env:LLAMA_SERVER_BINARY = "C:\tools\llama.cpp\b8922\llama-server.exe"
+# Then run baseline.py — it will prompt llama-server with the GGUF path
+# set in configs/openclaw-iter-N.json
+```
+
+For deeper context on the D-014 self-build rationale and Phase 1 ladder outcome, see `docs/writeup-notes.md` § "D-014 ladder over-build — process learning".
 
 ## Status
 

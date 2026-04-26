@@ -4,7 +4,7 @@
 
 **Authoritative decision:** D-018 (this file is the spec; D-018 captures the decision that adopted it).
 
-**Related decisions:** D-013 (Q8_0 baseline quant), D-015 (`-c 32768` context), D-016 (thinking ON, `max_tokens=16384`, generalist identity), D-017 (task battery), **D-027** (correctness summary aggregation: test-case pass rate primary, full-pass rate secondary), **D-028** (Phase 2 vector selection + isolation methodology over cumulative; F-vector dropped), **D-029** (Q3_K_M added as Iter-4 quality-floor probe).
+**Related decisions:** D-013 (Q8_0 baseline quant), D-015 (`-c 32768` context), D-016 (thinking ON, `max_tokens=16384`, generalist identity), D-017 (task battery), **D-027** (correctness summary aggregation: test-case pass rate primary, full-pass rate secondary), **D-028** (Phase 2 vector selection + isolation methodology over cumulative; F-vector dropped), **D-029** (Q3_K_M added as Iter-4 quality-floor probe), **D-033** (`LLAMA_REASONING_BUDGET=4096` cap set in `scripts/make-baseline.ps1` — closes a structural gap where openclaw's `thinkingDefault: medium` did not propagate to llama-server's `--reasoning-budget` flag, causing unbounded reasoning and T3 hard timeouts).
 
 ---
 
@@ -66,6 +66,8 @@ All from data already available in llama-server's response or trivially queried 
 | Thinking tokens in runtime | Counted (they are real tokens consumed); split in telemetry as `think_tokens` vs `answer_tokens` |
 | Determinism check (baseline only) | 2 sessions × N=3 = 6 runs per task. Median-of-session-1 vs median-of-session-2 should be within ±5%. The observed gap **is** the noise floor and gets documented in the baseline perf log. Phase 2 iteration deltas must exceed this noise floor to be claimable |
 | Phase 2 iterations | 1 session × N=3 per task per iteration. Iteration delta = `(baseline_median - iter_median) / baseline_median`, **always against baseline** (isolation methodology — see §8). One iteration (Iter-3 by default) re-run as a second session for Phase 2 determinism check |
+| Reasoning budget cap (D-033) | `LLAMA_REASONING_BUDGET=4096` exported in `scripts/make-baseline.ps1` before harness invocation, applied as `--reasoning-budget 4096` to llama-server startup. Caps per-request thinking tokens server-side. Phase 2 iterations inherit this cap unless their own wrapper / invocation explicitly overrides (and logs the deviation as a decision entry). Sessions ≥ 3 (triage / diagnostic) may set the env var freely |
+| Diagnostic sessions | Sessions 1 and 2 are canonical Phase 1 baseline sessions; sessions ≥ 3 are conventionally used for triage / diagnostic runs (rows tagged `--iteration triage-*` or `--iteration diag-*`). Aggregation in `aggregate_baseline.py` silently excludes diagnostic rows from the canonical summary. |
 
 ---
 

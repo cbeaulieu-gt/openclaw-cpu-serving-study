@@ -54,13 +54,14 @@ Both knobs reduce the **number of bytes the CPU has to fetch from RAM per genera
 The model has ~800M *weights* — the learned parameters that define what the model "knows." Default storage is 16-bit floats (2 bytes each, ~1.6 GB total in RAM). **Quantization** replaces them with lower-precision approximations:
 
 - `Q8_0` → 8-bit, ~1 byte per weight, ~0.8 GB total.
-- `Q5_K_M` → 5-bit (mixed scheme), ~0.6 GB total.
-- `Q4_K_M` → 4-bit (mixed), ~0.5 GB total.
-- `Q3_K_M` → 3-bit, ~0.4 GB total. Quality-floor probe.
+- `Q6_K` → 6-bit (K-quant scheme), ~0.6 GB total. Built but not measured.
+- `Q5_K_M` → 5-bit (mixed K-quant), ~0.55 GB total. Built but not measured.
+- `Q4_K_M` → 4-bit (mixed K-quant), ~0.5 GB total.
+- `Q3_K_M` → 3-bit (mixed K-quant), ~0.4 GB total. Quality-floor probe.
 
 **GGUF** is just the file-format container llama.cpp uses for these quantized weights — name comes from the project's author (Georgi Gerganov, "GG") plus "Unified Format." Not a separate technique.
 
-We test the ladder Q8_0 → Q5_K_M → Q4_K_M with Q3_K_M to find where quality breaks.
+We measure three weight precision points in Phase 2: **Q8_0** (baseline, also Iter-2), **Q4_K_M** (Iter-1 + Iter-3), and **Q3_K_M** (Iter-4 quality-floor probe). `Q6_K` and `Q5_K_M` rungs exist on disk but are not measured — see `docs/writeup-notes.md` "D-014 ladder over-build" + "Companion process learning" for the honest disclosure of why those rungs exist but never made it into the iteration plan, and `docs/decisions.md` D-030 for the canonical correction record.
 
 ### Knob B — KV-cache quantization
 
@@ -173,14 +174,14 @@ Weight bandwidth dominates the bill. So **knob A** (weight quant) should produce
 
 Use these as your "what I expected to see, and how the data compared" interview answers.
 
-| Direction | What should move | Why | Risk |
+Predictions are framed around the **measured deltas** (Iter-1, Iter-2, Iter-3, Iter-4 against Q8_0/f16 baseline), not the full ladder — Q6_K and Q5_K_M are unmeasured.
+
+| Iteration / direction | What should move | Why | Risk |
 |---|---|---|---|
-| **Q8_0 → Q5_K_M (weights)** | `decode_tps` ↑ ~30%; `peak_rss_mib` ↓ ~20%; quality flat-to-small drop | Less data per weight transfer, mostly clean | None expected on T1; minor on T3 |
-| **Q5_K_M → Q4_K_M (weights)** | `decode_tps` ↑ further (~50% over Q8 baseline); `peak_rss_mib` ↓ further; quality starts to crack on T3 | Same mechanism, deeper precision cut | T3 partial-credit regression |
-| **Q4_K_M → Q3_K_M (weights)** | `decode_tps` ↑ but with diminishing returns; quality regresses noticeably on T2 and T3 | Dequant overhead starts eating into bandwidth savings | Quality floor probe — expected to be the breaking point |
-| **f16 → q8_0 (KV cache)** | `peak_rss_mib` ↓ at long context; `decode_tps` modest ↑ (~5–10%); quality flat | KV reads are smaller share of bandwidth bill than weights | Minimal |
-| **q8_0 → q4_0 (KV cache)** | `peak_rss_mib` ↓ further; `decode_tps` small ↑; quality risk concentrated on T3 (long-context dependent) | Quality risk because attention precision matters most when context is long | T3 reasoning quality |
-| **Combined (best A × best B)** | Best speed + lowest memory; quality floor set by whichever knob hits the wall first | Independent contributors stack | Compounded regression |
+| **Iter-1 — Q8_0 → Q4_K_M (weights, f16 KV)** | `decode_tps` ↑ ~1.5–1.8× over baseline (Q8 → Q4 is 2× byte reduction; sub-linear due to dequant overhead); `peak_rss_mib` ↓ ~30% | Bandwidth-bound test: halving weight bytes should approximately halve decode time per token | Quality drop concentrated on T3 first; T1/T2 expected stable |
+| **Iter-4 — Q4_K_M → Q3_K_M (weights, f16 KV) [vs baseline, isolation]** | `decode_tps` ↑ further with diminishing returns over Iter-1; quality regresses noticeably on T3, possibly T2 | Same mechanism, deeper precision cut; dequant arithmetic cost begins to compete with bandwidth savings | Quality floor probe — expected to be the breaking point on at least one task |
+| **Iter-2 — f16 → q4_0 (KV cache, Q8_0 weights)** | `peak_rss_mib` ↓ meaningfully at 32k context; `decode_tps` modest ↑ (~5–15%); quality flat-to-small drop | KV-cache reads are a smaller share of the bandwidth bill than weight reads, so the speedup is smaller than Iter-1 | T3 reasoning quality (long-context attention precision) |
+| **Iter-3 — Q4_K_M + q4_0 combined** | Best speed + lowest memory; quality floor set by whichever knob hits the wall first | Independent contributors stack; the **interaction term** `Iter-3 − (Iter-1 + Iter-2)` is itself a reportable finding regardless of sign | Compounded quality regression on T3 |
 
 **The interesting finding shape isn't a single speedup number** — it's the **per-task asymmetry**: T1 will tolerate aggressive quant cleanly, T3 will break first. That gap tells us where the model's representational headroom actually lives.
 
