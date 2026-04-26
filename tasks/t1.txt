@@ -1,0 +1,1 @@
+Create a Python file that prints Hello World. Place the code in `./hello.py` (relative path; the workspace is your current directory). Running `python hello.py` should print exactly `Hello World` (no extra whitespace, no quotes, single trailing newline) to stdout and exit cleanly. Do not write tests; tests are run independently.

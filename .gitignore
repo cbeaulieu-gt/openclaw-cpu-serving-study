@@ -2,6 +2,16 @@
 .worktrees/
 .claude/settings.local.json
 
+# Agent submission artefacts — committed selectively, not bulk-added
+submissions/
+
+# llama-server diagnostic logs and openclaw raw JSON (local-only)
+docs/perf-logs/_runtime/
+
+# Model artifacts produced by scripts/build-gguf-ladder.ps1 (D-014)
+# — large binary GGUFs, source clones, Python venvs. Never commit.
+.models/
+
 # OS cruft
 .DS_Store
 Thumbs.db

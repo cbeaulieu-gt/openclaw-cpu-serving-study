@@ -1,0 +1,21 @@
+Refactor the function below to handle edge cases. The refactored code must be split across two files: `./parser.py` (containing the refactored `parse_records` function and any record-parsing helpers) and `./validators.py` (containing input-validation helpers). All file paths are relative to your current working directory (the workspace). The function `parse_records(text: str) -> list[dict]` in `parser.py` must:
+- Return a list of valid records (each a dict with keys `name: str`, `age: int`, `email: str`)
+- Skip lines that fail validation (no exceptions raised)
+- Handle: empty string input, `None` input, missing fields (fewer than 3 comma-separated values), non-integer age, trailing newlines, blank/whitespace-only lines
+
+Do not write tests; tests are run independently.
+
+Original function:
+
+```python
+def parse_records(text):
+    records = []
+    for line in text.split('\n'):
+        fields = line.split(',')
+        records.append({
+            'name': fields[0],
+            'age': int(fields[1]),
+            'email': fields[2]
+        })
+    return records
+```

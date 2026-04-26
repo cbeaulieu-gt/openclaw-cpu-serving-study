@@ -1,0 +1,28 @@
+{
+  "models": {
+    "mode": "merge",
+    "providers": {
+      "local": {
+        "baseUrl": "http://host.docker.internal:8080/v1",
+        "apiKey": "sk-local",
+        "api": "openai-completions",
+        "models": [
+          {
+            "id": "qwen3.5-0.8b-q8_0",
+            "name": "Qwen3.5 0.8B Q8_0 (D-013 baseline)",
+            "reasoning": true,
+            "input": ["text"],
+            "cost": { "input": 0, "output": 0, "cacheRead": 0, "cacheWrite": 0 },
+            "contextWindow": 32768,
+            "maxTokens": 16384
+          }
+        ]
+      }
+    }
+  },
+  "agents": {
+    "defaults": {
+      "thinkingDefault": "medium"
+    }
+  }
+}

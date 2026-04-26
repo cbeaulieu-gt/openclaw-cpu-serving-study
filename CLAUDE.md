@@ -80,6 +80,62 @@ The decision log is expected to be consumed by an extraction/summation script at
 - Any change to field names, header shape, or phase-tag vocabulary is itself a breaking schema change and **must be logged as its own decision entry** before being applied.
 - Use `---` as the separator between entries so a parser can split the file reliably.
 
+---
+
+## References (MANDATORY)
+
+Whenever a decision's reasoning cites an external source — a URL, a PDF excerpt, a repo README, a doc page, a PyPI metadata field — that source must be recorded in `docs/references.md` as a numbered reference, and the decision must link to it by ID (e.g. `[R-003]`). The decision log captures *what we decided and why*; the references file captures *what evidence we based it on*. Evaluators reading the Phase 3 write-up need both to verify the reasoning.
+
+### What belongs in references.md
+
+A reference entry is required whenever a decision's **Context**, **Options considered**, **Reasoning**, or **Expected consequence** relies on an external fact — e.g.:
+
+- URLs linked from the brief PDF
+- GitHub repository metadata (ownership, language, install path)
+- Official documentation pages (especially when the finding is load-bearing)
+- Package-registry metadata (PyPI, npm, Docker Hub, GHCR, HuggingFace)
+- Blog posts, articles, or third-party commentary *even when discarded as unreliable* — the refuted evidence is still part of the reasoning trace
+
+### What does NOT belong
+
+- Inline code snippets from our own repo (the commit history is the reference)
+- General programming knowledge that a reviewer would accept without citation
+- The user's own stated preferences (those live in the decision's **Reasoning** field)
+
+### Entry format
+
+Append to `docs/references.md` using this structure:
+
+```markdown
+## R-NNN — <short title>
+
+- **URL:** <url>
+- **Retrieved:** YYYY-MM-DD
+- **Type:** PDF | GitHub | HuggingFace | PyPI | Docker Hub | GHCR | Web docs | Blog | Other
+- **Key finding:** <one-to-three-sentence summary of what we extracted from this source that matters for our decisions>
+- **Relevant quote:** <optional verbatim quote(s), required when the source is mutable (docs pages, blogs) and the finding is load-bearing>
+```
+
+Reference IDs are sequential zero-padded integers (`R-001`, `R-002`, …). Never reuse or renumber.
+
+### How to cite a reference from a decision
+
+In the decision's **Context**, **Options considered**, **Reasoning**, or **Expected consequence** fields, append the reference ID in square brackets immediately after the claim it supports: *"The pre-built images are published at GHCR `[R-006]`."* Multiple citations for one claim: *"…per the openclaw docs and our own GitHub API check `[R-006, R-007]`."*
+
+### Verbatim quotes — when required
+
+Capture a verbatim quote in the reference entry when **either**:
+- The source is mutable (web doc, blog post, API response that can change), AND
+- The finding is load-bearing for a decision
+
+This protects against link rot — if the URL disappears or the content changes, the quoted evidence still anchors the reasoning in the Phase 3 write-up.
+
+Stable sources (pinned GitHub commits, PyPI package versions, HuggingFace model cards at a revision) don't need quotes — the URL + retrieved date is sufficient.
+
+### Parser-friendliness
+
+Same rules as the decision log: stable header format `## R-NNN — <title>`, stable field names (`**URL:**`, `**Retrieved:**`, `**Type:**`, `**Key finding:**`, `**Relevant quote:**`), `---` separators between entries. Field-name changes are schema changes and must be logged as decisions first.
+
 ### When to write an entry
 
 - **Before acting** on the decision when practical (so the log reflects the actual fork, not a post-hoc rationalization).
@@ -95,6 +151,22 @@ The decision log is expected to be consumed by an extraction/summation script at
 - **Depth over breadth**: the brief says so explicitly. Resist the urge to try every inference engine. A focused 2–3 iteration arc with honest numbers beats a tour.
 - **Negative results are deliverables**: if an optimization fails or regresses, that's a *required* section of the write-up, not a failure to hide.
 - **AI-tool disclosure**: Claude Code is being used for this project. The final write-up must distinguish Claude-assisted work from the user's own judgment calls — the decision log is the primary evidence of the latter.
+
+## Explanation Style (MANDATORY — audience is the user, writing for interview defense)
+
+The user is experienced with ML systems as a **consumer of models** — building pipelines around models that someone else trained and tuned. The territory of this project (model tuning, quantization internals, inference-engine engineering, CPU-level optimization) is **new territory** for them. The user will need to **defend the reasoning behind every decision in a post-delivery interview**, with no external research mid-defense.
+
+All communication from Claude — decision entries, reference key-findings, chat responses, commit messages, and eventually the Phase 3 write-up draft — must be written so the user can re-read it later and confidently explain the reasoning without needing to look anything else up. Specifically:
+
+1. **Explain the mechanism, not just the conclusion.** Chain every claim to a concrete property the reader can verify: a flag, a config value, an observed byte-count, a benchmark number, a file on disk, an API response. Avoid appeals to "industry standard," "best practice," "well known," or anything that would require the user to say "uh, trust me" in an interview.
+2. **Define technical terms on first use or use them in self-explanatory contexts.**
+   - **Safe to assume** the reader knows: Python, Docker, basic ML training-vs-inference split, HTTP APIs, git, shell fundamentals.
+   - **NOT safe to assume** the reader knows: GGUF vs AWQ vs GPTQ internals, KV-cache mechanics, attention-layer quantization, SIMD / AVX / runtime CPU dispatch, inference-engine architecture, tokenizer-level optimizations, BF16 vs FP16 precision semantics.
+3. **Surface assumptions explicitly.** If a choice rests on an assumption (e.g. "CPU LLM inference is memory-bandwidth-bound," "quantization speed gains come from reduced data movement, not reduced arithmetic"), name the assumption in the decision entry so the user can defend it with "I believe this because ..." rather than hoping no one asks.
+4. **Decision entries are study material.** Write them as a self-contained argument, not a reference trail the reader has to chase. If an earlier entry is cited, the citation should be framed with a one-sentence reminder of what that earlier entry established, so a reader encountering the current entry cold has enough context.
+5. **When Claude notices it has used a term or concept the user may not know**, pre-emptively insert a plain-language aside. Don't wait for the user to ask — they may not realize they needed to ask until interview time.
+
+This rule applies to new entries and to any older entries that get cited in the Phase 3 write-up. Older entries do not need preemptive rewriting, but should be reviewed against this standard before they anchor the final deliverable.
 
 ---
 
