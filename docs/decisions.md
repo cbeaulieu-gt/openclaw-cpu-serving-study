@@ -1316,4 +1316,84 @@ The split-modality framing seed in writeup-notes needs refinement: it's not "sim
 - If the per-task asymmetry pattern observed here repeats on Iter-2 (T1 path-handling failures + T2 API-confusion + T3 bimodal), update the split-modality framing seed in writeup-notes to reflect the empirically-observed failure-mode taxonomy rather than the simpler "simple-tolerates/hard-breaks" prediction.
 - If the warmup-vs-measurement gap from baseline (per the writeup-notes "Open methodology question" paragraph) reverses on Iter-1 (measurement runs score better than warmups under Q4), document as evidence that the gap is quantization-state-dependent, not a baseline-specific quirk.
 
+---
+
+## D-036 [Execution/Iter-2] — Iter-2 results: D-035's refined bandwidth-bound mechanism validated (+17–27% decode_tps); asymmetric prefill/decode cost under KV quant surfaced; quality improved (with sample-size caveat); proceed to Iter-3 — 2026-04-26
+
+**Context:** Iter-2 (Q8_0 weights × q4_0 KV cache, single session, N=3 measurement runs + 1 warmup per task) ran on the `iter-2-kv-q4` worktree using `scripts/make-iter-2.ps1`. Cap inherited from D-033 (`LLAMA_REASONING_BUDGET=4096`, confirmed at the wire as `reasoning-budget: activated, budget=4096 tokens` + `(natural end)`). 12 measurement rows committed at `5c1b90e`; iter-2-summary.md committed alongside. The wrapper baked in pre-run cleanup (gap fix from Iter-1 setup).
+
+D-035 named this iteration as the load-bearing test of the refined mechanism: *"If Iter-2 produces decode_tps gain >1.2× → refined mechanism (bandwidth-bound on KV, compute-bound on weight quant dequant) is validated."* We measured **+17.8% to +27.4% decode_tps gain across tasks** (median ~1.21×) — clearing the threshold. The refined mechanism is empirically validated.
+
+### The numbers
+
+| Task | Baseline median | Iter-2 median | Δ runtime | Δ decode_tps | Δ peak_rss | Δ TC pass (pp) | Δ Full-pass (pp) |
+|---|---:|---:|---:|---:|---:|---:|---:|
+| T1 | 60.0s | 59.9s | -0.3% | **+21.5%** | -18.9% | 0.0 (100%→100%) | 0.0 (100%→100%) |
+| T2 | 75.6s | 83.7s | +10.8% | **+17.8%** | -16.2% | **+20.0** (60%→80%) | -50.0 (50%→0%) |
+| T3 | 169.7s | 105.0s | **-38.1%** | **+27.4%** | -30.9% | **+26.2** (48.8%→75%) | **+16.6** (16.7%→33.3%) |
+
+### Three findings, three different shapes
+
+**Finding 1 — Refined mechanism validated.** D-035 hypothesized that weight K-quants are *compute-bound* on the dequant path while KV-cache quants are *bandwidth-bound*. Iter-1 confirmed the first half (1.05× decode_tps for Q4_K_M weights). Iter-2 confirms the second half: q4_0 KV cache produces 1.18–1.27× decode_tps. The asymmetry is real, falsifiable, and now empirically grounded.
+
+The mechanism for KV-quant being bandwidth-bound (not compute-bound, unlike weight K-quants):
+- KV cache reads happen during attention computation. Each generated token reads the full KV tensor for context. Higher precision = more bytes per read = more bandwidth pressure.
+- KV quant uses simpler quantization than weight K-quants — `q4_0` is uniform 4-bit (one scaling factor per block), not the more elaborate K-quant scheme. The dequant path is simpler and has cleaner SIMD vectorization.
+- Per-token KV-cache bandwidth share is smaller than weight bandwidth share (per `docs/interview-prep.md` § 4.4 math), but the savings translate directly because the dequant overhead doesn't eat them.
+
+**Finding 2 — Asymmetric prefill / decode cost (NEW, unexpected).** Look at `prefill_ms` deltas: T1 **-22.8%**, T2 **+129.6%**, T3 **+102.3%**. Decode wins; prefill loses on tasks with long prompts (T2/T3 multi-turn agent loops re-prefill the growing context every turn).
+
+The mechanism: q4_0 KV quantization happens **on write** (during prefill) when keys/values are computed and stored into the cache. Each K/V tensor has to be quantized (compute scaling factors, pack 4-bit values, write) before storage. For short prompts (T1), this overhead is negligible. For long prompts where the agent re-prefills accumulated context across many retry turns, the per-turn quantization cost compounds — observed as ~2× prefill_ms on T2/T3.
+
+This is a textbook *engineering asymmetry*: optimizing one stage (decode reads) costs the other (prefill writes). For agent workloads where output tokens vastly exceed prompt tokens (typical generation), the trade is favorable. For agent loops with multi-turn prompt regrowth, the trade can flip on long contexts. The *net runtime* result depends on prompt:output ratio per task.
+
+This asymmetry was not predicted in D-028 / D-035 and is worth surfacing in the Phase 3 write-up's mechanism section. It also has Phase 2 implications: Iter-3 (combined Q4_K_M weights + q4_0 KV) inherits BOTH the prefill cost (from KV) AND the dequant overhead (from weights). The combined runtime gain will be smaller than either iter alone might suggest, because the prefill costs add on top of compute-bound weight dequant.
+
+**Finding 3 — Quality IMPROVED on T2 / T3 (with sample-size caveat).** This is the most surprising result and the one most needing humility about confidence:
+
+- T1: 100% TC pass (matches baseline; Iter-1 was 66.7%). Q4_0 KV with Q8 weights restored T1 to its baseline reliability.
+- T2: 80% TC pass vs baseline 60% vs Iter-1 0%. **+20 pp over baseline.** Per-test: 12/15 vs 9/15 (baseline); zero full-pass runs but 4/5 on every measurement run.
+- T3: 75% TC pass vs baseline 48.8% vs Iter-1 35.3%. **+26.2 pp over baseline.** One measurement run scored 8/8 (second-ever in project history).
+
+The directional pattern is unexpected: quantization should *degrade* quality, not improve it. Possible mechanisms:
+
+- **(a) Stochastic luck at N=3.** Per D-034's noise floor, T3's variance is ~76% on runtime; correctness variance is similarly wide. With three measurement runs, a +20 to +26 pp shift is well within the band where one bad-luck cluster can move the median substantially. Most parsimonious explanation; need more samples to distinguish.
+- **(b) KV-noise as regularization.** Quantizing KV cache adds noise to the attention mechanism's "memory" of prior tokens. This noise might prevent the model from over-relying on specific token associations from earlier turns, similar to how dropout regularizes neural networks during training. The agent's path-decisions might be more robust to small perturbations because of this noise. Speculative; would need a controlled study to validate.
+- **(c) Stochastic alignment with logit landscape.** Iter-1 demonstrated that small perturbations to logits can flip near-tied decisions. KV quant might happen to push those decisions toward the *correct* path on T2/T3, where Iter-1's weight quant pushed them toward the *wrong* path. This wouldn't be regularization in the principled sense; it'd be a configuration-specific advantage that doesn't generalize.
+
+**Captured but not over-claimed.** The eventual Phase 3 write-up should present this as "we observed an unexpected quality improvement; mechanism uncertain; sample size insufficient for confidence" rather than "quantization improves quality." The brief grades methodological honesty over impressive findings.
+
+**Options considered:**
+
+- **A (chosen):** Log D-036 capturing the validated mechanism + asymmetric prefill/decode finding + cautious quality improvement note. Update Iter-3 prediction to incorporate the prefill-cost insight (the combined config will inherit BOTH prefill costs and dequant overhead). Proceed to Iter-3 per D-028's plan.
+- **B:** Pause to investigate the quality improvement — set up additional measurement sessions to determine whether it's stochastic or real. Rejected — diagnostic investigation costs project budget; the brief asks for path-exploration not gain-proving (per writeup-notes' "explore paths, not prove gains" framing); we can flag the finding and let the eventual full-data revisit (after Iter-4) provide more samples.
+- **C:** Skip Iter-3, jump to Iter-4 (Q3_K_M quality-floor probe) since Iter-2 is already showing quality improvements. Rejected — Iter-3 is the *interaction-term* test for the orthogonal-storage-tier hypothesis; skipping it removes one of the most important data points the original D-028 plan was designed to gather.
+
+**Decision:** Path A. D-036 documents the validated mechanism + the new asymmetric-cost finding + the quality-improvement observation. Iter-3 (combined Q4_K_M weights + q4_0 KV) proceeds per D-028 plan with **revised prediction**: combined runtime gain will be smaller than the multiplicative product of Iter-1 × Iter-2 because prefill costs from KV-quant compound with dequant costs from weight K-quants on every multi-turn prefill cycle. Quality on T1 likely degrades (Iter-1 retry-loop pattern returns); T2 / T3 quality is genuinely uncertain — the Iter-2 KV-quant improvement may or may not survive the addition of weight quant.
+
+**Reasoning:** Iter-2's clean validation of the refined mechanism + the unexpected quality improvement on T2/T3 are the strongest decision-making material the project has produced so far. Pausing now would lose the cross-iter consistency that lets Iter-3's interaction term be interpretable. Per the project's "explore paths, not prove gains" framing, we *report* the surprises, we don't *chase* them.
+
+The asymmetric-cost finding is genuinely new methodology insight — D-028 framed quantization as a single-axis bandwidth lever; we now know KV quant has two-direction trade-offs (write penalty, read benefit). This is interview-defense gold and belongs in the Phase 3 write-up's mechanism section.
+
+**Expected consequence:**
+
+- Iter-3 proceeds per D-028 plan with `LLAMA_MODEL_PATH=qwen3.5-0.8b-q4_k_m.gguf` (back to Q4 weights from Iter-1) and `LLAMA_KV_CACHE_TYPE=q4_0` (matches Iter-2). Per D-028's "Iter-3 should be re-run as a second session for Phase 2 determinism check," the wrapper for Iter-3 will run **two sessions** instead of one.
+- **Updated prediction for Iter-3:**
+  - Decode_tps gain: ≈ Iter-1 (1.05×) × Iter-2 (1.21×) = **1.27× over baseline** *if* knobs are independent. Expected to land 1.15–1.27× depending on interaction term sign.
+  - Runtime: less favorable than decode_tps gain due to prefill-write costs from KV quant compounding with no compensating bandwidth savings on weight reads (those were already cancelled by dequant overhead in Iter-1).
+  - Quality on T1: likely regresses to Iter-1 patterns (retry loops on file-path); KV quant alone restored T1 to 100% but combining with Q4 weights re-introduces the noisy-logit-on-path-decision failure mode.
+  - Quality on T2 / T3: uncertain. Iter-2's quality improvement may or may not persist when weight quant is added.
+- The interaction term `Iter-3 - (Iter-1 + Iter-2)` is the quantitative measure of how independent the knobs really are. Expected to be small in magnitude (knobs target different stages of inference); large magnitude either way is itself reportable.
+- D-036 + Iter-2 row data become substantial Phase 3 write-up material. The methodology section now has: prediction (D-028) → falsification (D-035) → refinement → re-prediction → validation (D-036). Textbook scientific methodology arc, with a bonus unexpected finding (prefill asymmetry) along the way.
+- The quality-improvement-with-caveat framing fits cleanly into the "explore paths, not prove gains" methodology shape established in writeup-notes. We surface the observation, document the mechanism uncertainty, propose what would resolve it, and don't claim more than the data supports.
+
+**Revisit trigger:**
+
+- If Iter-3 decode_tps gain is far from the 1.15–1.27× prediction band (either direction), the knobs are NOT independent — investigate the interaction. Could be cache contention, scheduling effects, or something else. Document as a separate finding.
+- If Iter-3 runtime is *worse* than Iter-2 alone (due to prefill costs compounding with weight dequant), this is a strong empirical case for the asymmetric-cost finding. Consider whether the combined config is ever the right deployment choice, or whether KV-only quant (Iter-2 config) is the practical sweet spot.
+- If Iter-3 T2/T3 quality drops back to Iter-1 patterns, the Iter-2 quality improvement was weight-precision-dependent (Q8 weights matter; Q4 weights break what KV-quant fixed). Inform the eventual split-modality framing rewrite after Iter-4.
+- If Iter-3 T2/T3 quality stays near Iter-2 levels (i.e. KV-quant's quality benefit survives weight quant), the regularization hypothesis (b) gains support — the noise from KV-quant may be dominating the noise from weight-quant.
+- If the warmup-vs-measurement pattern reversal observed in Iter-2 (warmups WORSE than measurements on T1/T2; pattern from baseline reversed) repeats on Iter-3, document as further evidence that the warmup-discard methodology question is configuration-dependent rather than baseline-specific. The end-of-project re-analysis becomes more interesting.
+
+
 

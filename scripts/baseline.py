@@ -61,6 +61,16 @@ LLAMA_REASONING_BUDGET
     Phase 2 runs may set it to bound runaway thinking (default
     INT_MAX observed in Phase 1 baseline re-run logs).
 
+LLAMA_KV_CACHE_TYPE
+    Optional KV cache quantization type (per #4 / D-028 Iter-2).
+    When set (e.g. ``"q4_0"``, ``"q8_0"``), passes
+    ``--cache-type-k <type> --cache-type-v <type>`` to llama-server
+    at startup, applying the same quantization to both K and V
+    tensors. Default: unset (llama-server uses f16 KV cache).
+    Phase 1 baseline and Iter-1 run with this unset. Iter-2 sets it
+    to ``"q4_0"`` to isolate KV-cache bandwidth as a bottleneck
+    (knob B isolation per D-028).
+
 Dependencies (install before running)::
 
     pip install psutil pytest pytest-json-report ruff
@@ -124,6 +134,13 @@ _raw_reasoning_budget = os.environ.get("LLAMA_REASONING_BUDGET")
 LLAMA_REASONING_BUDGET: Optional[int] = (
     int(_raw_reasoning_budget) if _raw_reasoning_budget else None
 )
+
+# Optional KV cache quantization type (per #4 / D-028 Iter-2). When set
+# (e.g. "q4_0", "q8_0"), passes `--cache-type-k <type> --cache-type-v <type>`
+# to llama-server at startup, applying the same quantization level to both
+# K and V tensors. Leave unset (None) for the f16 default -- Phase 1 baseline
+# and Iter-1 ran with this unset. Iter-2 sets it to "q4_0".
+LLAMA_KV_CACHE_TYPE: Optional[str] = os.environ.get("LLAMA_KV_CACHE_TYPE")
 
 LLAMA_SERVER_PORT = 8080
 LLAMA_SERVER_HOST = "0.0.0.0"
@@ -450,13 +467,20 @@ def _start_llama_server(
     ]
     if LLAMA_REASONING_BUDGET is not None:
         cmd.extend(["--reasoning-budget", str(LLAMA_REASONING_BUDGET)])
+    if LLAMA_KV_CACHE_TYPE is not None:
+        cmd.extend([
+            "--cache-type-k", LLAMA_KV_CACHE_TYPE,
+            "--cache-type-v", LLAMA_KV_CACHE_TYPE,
+        ])
     log.info(
         "LLAMA_THREADS=%d LLAMA_THREADS_BATCH=%d "
-        "LLAMA_MODEL_PATH=%s LLAMA_REASONING_BUDGET=%s",
+        "LLAMA_MODEL_PATH=%s LLAMA_REASONING_BUDGET=%s "
+        "LLAMA_KV_CACHE_TYPE=%s",
         LLAMA_THREADS,
         LLAMA_THREADS_BATCH,
         LLAMA_MODEL_PATH,
         LLAMA_REASONING_BUDGET,
+        LLAMA_KV_CACHE_TYPE,
     )
     log.info("Starting llama-server: %s", " ".join(cmd))
     log_fh = open(session_log_path, "wb")  # noqa: WPS515 (context managed below)

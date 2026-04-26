@@ -353,3 +353,56 @@ class TestRunRuffTimeout:
             "timed out" in record.message.lower()
             for record in caplog.records
         ), "Expected an ERROR-level 'timed out' log message"
+
+
+# ---------------------------------------------------------------------------
+# LLAMA_KV_CACHE_TYPE -- env var resolution (per #4 / D-028 Iter-2)
+# ---------------------------------------------------------------------------
+
+
+class TestLlamaKvCacheType:
+    """LLAMA_KV_CACHE_TYPE must resolve from the environment at import time.
+
+    Tests use importlib.reload to re-evaluate module-level constants with a
+    patched environment, then restore the original module state.  This mirrors
+    the pattern for other env-var constants in scripts/baseline.py.
+    """
+
+    def test_unset_resolves_to_none(
+        self,
+        monkeypatch: pytest.MonkeyPatch,
+    ) -> None:
+        """When LLAMA_KV_CACHE_TYPE is absent from the environment, the
+        constant must be None (preserving Phase 1 + Iter-1 f16 KV behavior).
+        """
+        import importlib
+
+        monkeypatch.delenv("LLAMA_KV_CACHE_TYPE", raising=False)
+        importlib.reload(baseline_mod)
+        assert baseline_mod.LLAMA_KV_CACHE_TYPE is None
+
+    def test_set_to_q4_0_resolves_to_string(
+        self,
+        monkeypatch: pytest.MonkeyPatch,
+    ) -> None:
+        """When LLAMA_KV_CACHE_TYPE is set to 'q4_0', the constant must equal
+        that string so llama-server receives the correct --cache-type-k/v args.
+        """
+        import importlib
+
+        monkeypatch.setenv("LLAMA_KV_CACHE_TYPE", "q4_0")
+        importlib.reload(baseline_mod)
+        assert baseline_mod.LLAMA_KV_CACHE_TYPE == "q4_0"
+
+    def test_set_to_q8_0_resolves_to_string(
+        self,
+        monkeypatch: pytest.MonkeyPatch,
+    ) -> None:
+        """When LLAMA_KV_CACHE_TYPE is set to 'q8_0', the constant must equal
+        that string (validates any non-None value is passed through verbatim).
+        """
+        import importlib
+
+        monkeypatch.setenv("LLAMA_KV_CACHE_TYPE", "q8_0")
+        importlib.reload(baseline_mod)
+        assert baseline_mod.LLAMA_KV_CACHE_TYPE == "q8_0"
