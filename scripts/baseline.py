@@ -151,6 +151,18 @@ OPENCLAW_IMAGE = "ghcr.io/openclaw/openclaw:2026.4.23"
 OPENCLAW_MODEL_ID = "local/qwen3.5-0.8b-q8_0"
 OPENCLAW_TIMEOUT_S = 600  # 10 min per task run
 
+# Timeout for the post-run pytest scoring subprocess (per #10). Agent
+# submissions are tiny; >2 min indicates an infinite loop or deadlock
+# in the submitted code. On timeout, pytest is killed and the run is
+# scored as 0 tests passed.
+PYTEST_TIMEOUT_S = 120
+
+# Timeout for the post-run ruff lint subprocess (per #10). Should
+# never be approached in practice — ruff on a single submission file
+# completes in < 1s. Set high enough to absorb cold-start; not high
+# enough to mask a hang.
+RUFF_TIMEOUT_S = 30
+
 RSS_SAMPLE_INTERVAL_S = 0.2  # 200 ms
 
 TASKS_ALL = ["t1", "t2", "t3"]
@@ -917,18 +929,28 @@ def _run_pytest(task_id: str, submission_dir: Path) -> tuple[int, int]:
     test_file = REPO_ROOT / "tests" / f"test_{task_id}.py"
     env = {**os.environ, "SUBMISSION_DIR": str(submission_dir)}
 
-    result = subprocess.run(
-        [
-            sys.executable, "-m", "pytest",
-            str(test_file),
-            "-q", "--tb=no",
-        ],
-        capture_output=True,
-        text=True,
-        encoding="utf-8",
-        errors="replace",
-        env=env,
-    )
+    try:
+        result = subprocess.run(
+            [
+                sys.executable, "-m", "pytest",
+                str(test_file),
+                "-q", "--tb=no",
+            ],
+            capture_output=True,
+            text=True,
+            encoding="utf-8",
+            errors="replace",
+            env=env,
+            timeout=PYTEST_TIMEOUT_S,
+        )
+    except subprocess.TimeoutExpired:
+        log.error(
+            "[%s] pytest timed out after %ds"
+            " (likely infinite-loop or deadlock in submission)",
+            task_id,
+            PYTEST_TIMEOUT_S,
+        )
+        return 0, 0
 
     stdout = result.stdout + result.stderr
     # Try to parse "X passed" / "Y failed" from terminal summary.
@@ -959,13 +981,27 @@ def _run_ruff(submission_dir: Path) -> int:
     Returns:
         Number of lint violations (0 = clean).
     """
-    result = subprocess.run(
-        [sys.executable, "-m", "ruff", "check", str(submission_dir)],
-        capture_output=True,
-        text=True,
-        encoding="utf-8",
-        errors="replace",
-    )
+    try:
+        result = subprocess.run(
+            [sys.executable, "-m", "ruff", "check", str(submission_dir)],
+            capture_output=True,
+            text=True,
+            encoding="utf-8",
+            errors="replace",
+            timeout=RUFF_TIMEOUT_S,
+        )
+    except subprocess.TimeoutExpired:
+        # Return 0 violations (not a sentinel count) so the JSONL is not
+        # polluted with a fake violation count that looks like real output.
+        # The ERROR log is the failure signal; the caller can detect the
+        # hang from logs rather than from the violation count field.
+        log.error(
+            "[%s] ruff timed out after %ds"
+            " (unexpected — ruff on a single file should complete in <1s)",
+            submission_dir.name,
+            RUFF_TIMEOUT_S,
+        )
+        return 0
     if result.returncode == 0:
         return 0
 

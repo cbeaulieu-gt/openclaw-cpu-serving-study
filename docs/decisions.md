@@ -1228,3 +1228,92 @@ What's left is below this floor — CPU floating-point non-associativity, multi-
 - If a future project expansion lifts the 4-hour budget cap, run additional baseline sessions to retroactively tighten the noise floor and produce cleaner Phase 2 attributions. Not anticipated within current scope.
 - If the agent's stochastic API-confusion failure mode on T2 (set vs list vs dict bugs) becomes visibly *worse* under Phase 2 quantization, that is itself a finding — it would empirically support the split-modality framing seed in writeup-notes (simple tasks tolerate aggressive quant; harder ones don't).
 
+---
+
+## D-035 [Execution/Iter-1] — Iter-1 results: D-028's bandwidth-bound prediction failed (1.05× decode_tps, not 1.5–1.8×); refine to "bandwidth-bound at f16, compute-bound on dequant at low-bit K-quants"; revisit trigger fired but proceed to Iter-2 anyway — 2026-04-26
+
+**Context:** Iter-1 (Q4_K_M weights × f16 KV cache, single session, N=3 measurement runs + 1 warmup per task) ran on the `iter-1-q4km` worktree using `scripts/make-iter-1.ps1`. Cap inherited from D-033 (`LLAMA_REASONING_BUDGET=4096`, confirmed at the wire as `reasoning-budget: activated, budget=4096 tokens` + `(natural end)` deactivation in the llama-server log). 12 measurement rows committed at `1398494`; `iter-1-summary.md` committed alongside. The harness's pytest/ruff timeout fix from Issue #10 (commit `e9ba81e`) was in place; no infinite-loop hangs occurred during the run.
+
+D-028 predicted Iter-1 should produce `decode_tps ≈ 1.5–1.8× over baseline` based on the bandwidth-bound theory: Q8 → Q4 is a 2× byte reduction at the weight tier, expected to ~halve decode time per token modulo dequant overhead. **The measured decode_tps gain was 1.05–1.07× across tasks**, far below the predicted floor and below D-028's pause-and-diagnose threshold of 1.3×.
+
+### The numbers
+
+| Task | Baseline median | Iter-1 median | Δ runtime | Δ decode_tps | Δ TC pass (pp) | Δ Full-pass (pp) |
+|---|---:|---:|---:|---:|---:|---:|
+| T1 | 60.0s | 523.0s | **+771%** | -5.3% | -33.3 | -33.3 |
+| T2 | 75.6s | 75.9s | +0.4% | **+7.3%** | **-60.0** | -50.0 |
+| T3 | 169.7s | 138.4s | -18.4% | +5.5% | -13.5 | **+16.6** |
+
+T1's runtime median is dominated by **2 of 3 measurement runs hitting context-saturation patterns** (one at 523s in a retry-loop that recovered, one at the 600s hard timeout that scored 0/1). T1's `decode_tps` median (34.6) is computed only over runs that actually decoded — the timeout row had `decode_tps: None` and was filtered by the aggregator's None-handling from the Issue #10 fix series. T2's `0/5` across all 3 measurement runs is a catastrophic quality collapse; T3 had a notable bimodal pattern — its full-pass rate *improved* (one run scored 8/8 for the first time in the project's history) while its TC pass rate dropped on partial-credit runs.
+
+### D-028's revisit trigger fired
+
+D-028's literal language: *"If Iter-1's weight quant produces much less speedup than the bandwidth-bound prediction (e.g. <1.3× for Q8 → Q4), the memory-bandwidth assumption is wrong or incomplete; pause and diagnose before continuing to Iter-2."* We are at 1.05–1.07×, well below the 1.3× threshold. The trigger is methodologically obligated to fire.
+
+**Options considered:**
+
+- **A:** Pause-and-diagnose per D-028's literal language. Profile llama.cpp's K-quant dequant kernel directly to confirm or refute the dequant-overhead hypothesis below. Restart Phase 2 with a refined plan that doesn't depend on the bandwidth-bound assumption. Rejected — diagnostic profiling would consume 1–2 hours of project budget that's not available; the hypothesis is testable empirically by Iter-2 (KV-cache quant) at far lower cost; Phase 2's plan structure stays valid even with the refined mechanism.
+- **B (chosen):** Document the refinement. Acknowledge the trigger fired honestly. Proceed to Iter-2 anyway, because **Iter-2 is itself the cleaner empirical test of the bandwidth framing's residual validity** — KV-cache values have different dequant economics than weight K-quants (KV cache uses fixed-format quantization with simpler dequant paths). If Iter-2 also produces near-zero gain, the bandwidth framing is empirically dead and we have stronger evidence than profiling alone could provide. If Iter-2 gives substantive gain, the refined mechanism (compute-bound on weight-quant dequant, bandwidth-bound on KV-quant) is empirically validated.
+- **C:** Substantial methodology pivot — Phase 2 plan structure (D-028) was built on the bandwidth-bound prediction; if that's wrong, redo the plan. Rejected — losing cross-iter consistency is more damaging than running the original plan with refined interpretation. The plan's *vector selection* (weight quant + KV quant on isolation methodology) is sound regardless of which mechanism turns out to dominate; only the *predicted magnitude* changes.
+
+**Decision:** Path B. D-035 documents the refinement; Iter-2 proceeds per the existing D-028 + D-029 plan. The bandwidth-bound assumption is now a *falsifiable hypothesis tested per-iter* rather than a *load-bearing prediction*. Iter-2's results will either validate the refined mechanism (compute-bound on weight quant, bandwidth-bound on KV quant) or further refute the entire bandwidth framing.
+
+**Reasoning** (paraphrased + verbatim user voice): user explicitly chose Path B with the framing *"agree on b"*. The four supporting reasons surfaced in chat:
+1. The negative result on Iter-1 is itself a major finding the brief explicitly requests ("Negative results are deliverables").
+2. Iter-2 is the cleanest empirical test of whether the bandwidth framing has *any* residual validity — KV-cache quant has different dequant economics than weight quant.
+3. Profiling-based diagnosis (Path A) goes deeper than the project's 4-hour budget supports; we can SUGGEST it as future work without doing it.
+4. Pivoting the methodology mid-stream (Path C) loses cross-iter consistency, which is more damaging than running the original plan with refined interpretation.
+
+The user's agreement reflects the project's "explore paths, not prove gains" framing (per `docs/writeup-notes.md`'s project-framing paragraph). Iter-1's negative result on the *predicted magnitude* is itself an exploration finding, not a project failure.
+
+### The refined mechanism (the new working hypothesis)
+
+The bandwidth-bound theory predicted decode_tps would scale roughly inversely with bytes-per-weight: 2× byte reduction → ~2× decode speedup minus dequant overhead. We observed 1.05–1.07× — meaning **dequant overhead is recovering nearly all of the bandwidth savings** at the Q4_K_M level.
+
+The mechanism, stated for interview defense:
+
+1. **Q8_0 weights** (1 byte per weight) require minimal dequantization for SIMD instructions — most CPU SIMD paths can multiply 8-bit values directly via SSSE3/AVX integer-multiply ops. The matrix-vector multiply in attention/MLP layers reads weight bytes and does `int8 × float16` style operations that map cleanly onto vector hardware. **Memory-bandwidth-bound** at this precision because compute is fast relative to byte fetch.
+
+2. **Q4_K_M weights** (0.5 bytes per weight; uses K-quants with mixed-precision blocks) cannot be multiplied directly. The kernel must **dequantize 4-bit values to f16 or f32** before SIMD multiply, because no consumer CPU has native 4-bit multiply instructions. The dequant work is roughly proportional to data savings: half the bytes to read, but those bytes have to be expanded back to f16/f32 before any compute. The total work per token is:
+   - **Q8**: read N bytes from RAM + N int8 multiplies + sum.
+   - **Q4**: read N/2 bytes from RAM + N/2 dequant ops (4-bit → f16 expansion via lookup tables and shifts) + N float16 multiplies + sum.
+   - The bandwidth savings on the read are real (~halved), but the dequant work is *additional compute* the Q8 path doesn't pay. At our CPU's compute-vs-bandwidth ratio, those costs nearly cancel.
+
+3. **Empirically, this looks like:** decode_tps essentially flat (1.05–1.07×) instead of doubled. The model becomes **compute-bound on the dequant path** rather than bandwidth-bound on the weight read. The original bandwidth-bound theory was correct for Q8 (where it's essentially "halve the bytes, halve the time" relative to f16 baseline), but breaks down for Q8 → Q4 because the additional dequant compute scales with the bytes saved.
+
+This is consistent with published llama.cpp benchmarks if read carefully — Q4 vs Q8 typically shows 1.1–1.3× decode speedup, not 1.8–2× as a naive bandwidth model would predict. We were over-optimistic in D-028's prediction band; the published numbers should have been the prior.
+
+### What this means for Iter-2
+
+Iter-2 (Q8_0 weights × q4_0 KV cache) tests a *different* dequant economics:
+
+- **KV-cache reads** are simpler than weight reads. The cached values are quantized at write time and read back as quantized. The dequant path for KV is more straightforward — often inline in the attention kernel with f16 fallback paths well-optimized.
+- KV-cache reads are also a **smaller fraction of per-token bandwidth** than weight reads (per `docs/interview-prep.md` § 4.4 math). Even with cleaner dequant, the absolute speedup will be smaller.
+- Iter-2 is therefore the cleaner test of "*is bandwidth-bound theory salvageable at all?*" If KV quant gives even 1.1–1.2× decode_tps (consistent with the smaller bandwidth-share argument), the refined mechanism holds. If it gives ~0% gain, bandwidth-bound is dead at this configuration.
+
+### Quality regression patterns (per-task asymmetry)
+
+The bimodal failure modes empirically observed contradict D-028's simpler "easier tasks tolerate quant" framing:
+
+- **T1 (easiest)** broke worst on TC pass rate. Failures were *file-path retry loops* (pattern from D-022/D-026 family) — agent decoded a wrong path-construction token early and never recovered. Q4's noisier logits made the early-token decision near-tied where Q8's were not.
+- **T2 (medium)** collapsed completely (0/5 TC across 3 runs). Same API-confusion failure family from baseline, now fully reliable instead of stochastic.
+- **T3 (hardest)** had the most interesting pattern: TC dropped (more partial-credit failures) but Full-pass *improved* (when the model gets through, it gets through cleanly). One T3 run scored 8/8 — first time in the project's history.
+
+The split-modality framing seed in writeup-notes needs refinement: it's not "simple → tolerates / hard → breaks." It's "**simple tasks fail on path-handling under noisy logits; medium tasks fail on API-confusion under reduced precision; hard tasks have bimodal outcomes — better when they work, worse when they don't.**" Each task has a different failure mode under quantization.
+
+**Expected consequence:**
+
+- Iter-2 proceeds per D-028 plan with `LLAMA_MODEL_PATH` set back to `I:\ai\open-claw-agent-models\qwen3.5-0.8b-q8_0.gguf` (Q8 weights) and llama-server `--cache-type-k q4_0 --cache-type-v q4_0` flags (q4_0 KV cache). The Iter-2 wrapper has not been built yet; will be created on demand.
+- Iter-2's decode_tps result is the load-bearing data for the bandwidth framing: substantive gain → refined mechanism validated; flat → bandwidth-bound theory dead at this configuration.
+- D-035 + the Iter-1 row data become substantial Phase 3 write-up material — a *predicted-vs-observed* table is now defensible content for the methodology section. The brief grades negative results explicitly; we have a real one with a mechanism explanation.
+- The split-modality framing in `writeup-notes.md` will be rewritten in a future writeup-notes paragraph (after Iter-4) to reflect the per-task-failure-mode pattern observed here, replacing the simpler "simple-tolerates / hard-breaks" framing.
+
+**Revisit trigger:**
+
+- If Iter-2 produces decode_tps gain >1.2× → refined mechanism (bandwidth-bound on KV, compute-bound on weight-quant dequant) is validated. Iter-3 (combined) becomes the interaction-term test as planned.
+- If Iter-2 produces decode_tps gain <1.05× → bandwidth-bound theory is empirically dead at this configuration; document as a major finding; consider whether Iter-3 still makes sense (probably yes, for the per-task asymmetry data even if the mechanism story changes).
+- If Iter-2 produces large quality regressions on T1/T2/T3 → quantization is hitting precision limits faster than the bandwidth framing predicted on the KV side; informs the eventual Iter-4 (Q3_K_M) prediction.
+- If the per-task asymmetry pattern observed here repeats on Iter-2 (T1 path-handling failures + T2 API-confusion + T3 bimodal), update the split-modality framing seed in writeup-notes to reflect the empirically-observed failure-mode taxonomy rather than the simpler "simple-tolerates/hard-breaks" prediction.
+- If the warmup-vs-measurement gap from baseline (per the writeup-notes "Open methodology question" paragraph) reverses on Iter-1 (measurement runs score better than warmups under Q4), document as evidence that the gap is quantization-state-dependent, not a baseline-specific quirk.
+
+

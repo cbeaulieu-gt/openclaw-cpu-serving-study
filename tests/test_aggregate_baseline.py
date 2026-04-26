@@ -8,11 +8,21 @@ bugs and schema mismatches without hard-coding every median.
 Regression tests for None-value handling (timeout/failed rows) are
 included as unit tests against the imported functions so they run fast
 and do not depend on the JSONL fixture.
+
+Iter-mode tests (new in Phase 2 Iter-1 prep) verify:
+- ``--iteration baseline`` (default) still produces canonical output.
+- ``--iteration iter-1`` produces a per-iter summary at the right path.
+- Percent-change computation is correct on synthetic JSONL with known
+  values.
+- Missing iter-N rows produce a clear error, not a crash.
+- ``_validate_iteration_for_aggregator`` accepts ``baseline`` and
+  ``iter-N``, and rejects diagnostic labels.
 """
 
 from __future__ import annotations
 
 import importlib.util
+import json
 import re
 import subprocess
 from pathlib import Path
@@ -316,3 +326,398 @@ def test_render_speed_table_renders_sentinel_as_em_dash() -> None:
     assert "—" in table_md or "N/A" in table_md, (
         "Expected em dash or N/A for null metric cells, found neither"
     )
+
+
+# ---------------------------------------------------------------------------
+# Iter-mode tests (Phase 2 Iter-1 prep)
+# ---------------------------------------------------------------------------
+
+ITER_EXPECTED_HEADERS = [
+    "## Per-Task Speed and Memory",
+    "## Per-Task Correctness",
+]
+
+ITER_SUMMARY_PATH = (
+    WORKTREE / "docs" / "perf-logs" / "iter-1-summary.md"
+)
+
+
+def _run_script_iter(
+    iteration: str,
+    tmp_output: Path,
+) -> subprocess.CompletedProcess[str]:
+    """Invoke the aggregation script with --iteration via uv run.
+
+    Args:
+        iteration: The iteration label to pass (e.g. ``"iter-1"``).
+        tmp_output: Path to write the summary markdown to.
+
+    Returns:
+        Completed process result.
+    """
+    return subprocess.run(
+        [
+            "uv",
+            "run",
+            "--project",
+            str(WORKTREE),
+            "python",
+            str(SCRIPT),
+            "--input",
+            str(INPUT_JSONL),
+            "--output",
+            str(tmp_output),
+            "--iteration",
+            iteration,
+        ],
+        capture_output=True,
+        text=True,
+    )
+
+
+def _write_synthetic_jsonl(
+    tmp_path: Path,
+    baseline_rows: list[dict[str, Any]],
+    iter_rows: list[dict[str, Any]],
+) -> Path:
+    """Write baseline + iter rows to a temporary JSONL file.
+
+    Args:
+        tmp_path: Temporary directory to write into.
+        baseline_rows: Rows with ``iteration="baseline"``.
+        iter_rows: Rows with ``iteration="iter-1"`` (or any label).
+
+    Returns:
+        Path to the written JSONL file.
+    """
+    jsonl_path = tmp_path / "synthetic.jsonl"
+    with jsonl_path.open("w", encoding="utf-8") as fh:
+        for row in baseline_rows + iter_rows:
+            fh.write(json.dumps(row) + "\n")
+    return jsonl_path
+
+
+def _run_script_against(
+    jsonl_path: Path,
+    output_path: Path,
+    iteration: str,
+) -> subprocess.CompletedProcess[str]:
+    """Invoke the aggregation script against an arbitrary JSONL.
+
+    Args:
+        jsonl_path: Path to the JSONL input.
+        output_path: Path to write the summary markdown to.
+        iteration: Iteration label.
+
+    Returns:
+        Completed process result.
+    """
+    return subprocess.run(
+        [
+            "uv",
+            "run",
+            "--project",
+            str(WORKTREE),
+            "python",
+            str(SCRIPT),
+            "--input",
+            str(jsonl_path),
+            "--output",
+            str(output_path),
+            "--iteration",
+            iteration,
+        ],
+        capture_output=True,
+        text=True,
+    )
+
+
+def _make_iter_row(
+    task: str,
+    session: int,
+    iteration: str,
+    runtime_ms: float = 1000.0,
+    decode_tps: float = 50.0,
+    prefill_ms: float = 200.0,
+    peak_rss_mib: float = 512.0,
+    tests_passed: int = 3,
+    tests_total: int = 3,
+    functional_score: float = 30.0,
+) -> dict[str, Any]:
+    """Build a synthetic measurement row for iter-mode tests.
+
+    Like ``_make_row`` but defaults ``is_warmup=False`` and exposes
+    ``iteration`` as a required argument so the caller must be explicit.
+
+    Args:
+        task: Task identifier, e.g. ``"t1"``.
+        session: Session number.
+        iteration: Iteration label, e.g. ``"baseline"`` or ``"iter-1"``.
+        runtime_ms: Wall-clock run time in ms.
+        decode_tps: Decode tokens-per-second.
+        prefill_ms: Prefill latency in ms.
+        peak_rss_mib: Peak resident memory in MiB.
+        tests_passed: Number of passing test cases.
+        tests_total: Total number of test cases.
+        functional_score: Score for the full-pass metric.
+
+    Returns:
+        A dict matching the JSONL row schema with ``is_warmup=False``.
+    """
+    return {
+        "task": task,
+        "session": session,
+        "iteration": iteration,
+        "is_warmup": False,
+        "runtime_ms": runtime_ms,
+        "decode_tps": decode_tps,
+        "prefill_ms": prefill_ms,
+        "peak_rss_mib": peak_rss_mib,
+        "tests_passed": tests_passed,
+        "tests_total": tests_total,
+        "functional_score": functional_score,
+    }
+
+
+# -- Test 1: --iteration baseline (default) still works ----------------------
+
+
+def test_iteration_baseline_flag_produces_canonical_output(
+    tmp_path: Path,
+) -> None:
+    """--iteration baseline produces the same canonical baseline output.
+
+    Passing ``--iteration baseline`` explicitly must behave identically
+    to not passing the flag (current default).  This protects against
+    the new flag accidentally changing the existing code path.
+    """
+    out_explicit = tmp_path / "baseline-explicit.md"
+    out_default = tmp_path / "baseline-default.md"
+
+    result_explicit = _run_script_iter("baseline", out_explicit)
+    result_default = _run_script(out_default)
+
+    assert result_explicit.returncode == 0, (
+        f"--iteration baseline exited {result_explicit.returncode}\n"
+        f"stderr: {result_explicit.stderr}"
+    )
+    assert result_default.returncode == 0
+
+    content_explicit = out_explicit.read_text(encoding="utf-8")
+    content_default = out_default.read_text(encoding="utf-8")
+
+    # Both outputs must contain the same canonical section headers.
+    for header in EXPECTED_HEADERS:
+        assert header in content_explicit, (
+            f"--iteration baseline missing header: {header!r}"
+        )
+        assert header in content_default, (
+            f"default mode missing header: {header!r}"
+        )
+
+    # The baseline-mode output must contain the Determinism Deltas section
+    # (only present in baseline mode, absent from iter-mode output).
+    assert "## Determinism Deltas" in content_explicit, (
+        "--iteration baseline must include Determinism Deltas section"
+    )
+
+
+# -- Test 2: --iteration iter-1 produces iter-specific summary ---------------
+
+
+def test_iter_mode_produces_output_file(tmp_path: Path) -> None:
+    """--iteration iter-1 against the live JSONL exits non-zero or emits sentinel.
+
+    The live JSONL has no iter-1 rows, so iter mode should either exit
+    non-zero (error) OR write a sentinel file clearly indicating no data.
+    Either outcome is acceptable; a crash with an uncaught exception is not.
+    """
+    out = tmp_path / "iter-1-summary.md"
+    result = _run_script_iter("iter-1", out)
+
+    # The script must not crash (non-zero with a traceback is acceptable,
+    # but the process must exit rather than hang).  The process return code
+    # and any written file content are inspected in other tests.
+    assert result.returncode in (0, 1), (
+        f"Script crashed unexpectedly (exit {result.returncode}):\n"
+        f"stderr: {result.stderr[:2000]}"
+    )
+
+
+# -- Test 3: percent-change computation on synthetic JSONL -------------------
+
+
+def test_iter_mode_percent_change_computation(tmp_path: Path) -> None:
+    """Iter mode computes correct percent changes against baseline rows.
+
+    Synthetic JSONL: 3 baseline rows + 3 iter-1 rows for task t1.
+    Baseline runtime_ms median = 1000.0 ms.
+    Iter-1 runtime_ms median = 800.0 ms.
+    Expected percent change = (800 - 1000) / 1000 * 100 = -20.0%.
+
+    Baseline decode_tps median = 50.0 tps.
+    Iter-1 decode_tps median = 60.0 tps.
+    Expected percent change = (60 - 50) / 50 * 100 = +20.0%.
+    """
+    baseline_rows = [
+        _make_iter_row(
+            "t1", session=1, iteration="baseline",
+            runtime_ms=1000.0, decode_tps=50.0,
+        )
+        for _ in range(3)
+    ]
+    iter_rows = [
+        _make_iter_row(
+            "t1", session=1, iteration="iter-1",
+            runtime_ms=800.0, decode_tps=60.0,
+        )
+        for _ in range(3)
+    ]
+    # Also add t2 and t3 baseline rows so the script doesn't error on
+    # missing tasks during baseline median computation.
+    for task in ("t2", "t3"):
+        baseline_rows += [
+            _make_iter_row(task, session=1, iteration="baseline")
+            for _ in range(3)
+        ]
+        iter_rows += [
+            _make_iter_row(task, session=1, iteration="iter-1")
+            for _ in range(3)
+        ]
+
+    jsonl = _write_synthetic_jsonl(tmp_path, baseline_rows, iter_rows)
+    out = tmp_path / "iter-1-summary.md"
+    result = _run_script_against(jsonl, out, "iter-1")
+
+    assert result.returncode == 0, (
+        f"iter mode exited {result.returncode}\n"
+        f"stdout: {result.stdout}\n"
+        f"stderr: {result.stderr}"
+    )
+    assert out.exists(), "iter-1 summary file not created"
+    content = out.read_text(encoding="utf-8")
+
+    # runtime_ms should show -20.0% (iter faster).
+    assert "-20.0" in content, (
+        f"Expected runtime_ms percent change -20.0% not found in output.\n"
+        f"Content:\n{content}"
+    )
+    # decode_tps should show +20.0% (iter faster).
+    assert "+20.0" in content or "20.0" in content, (
+        f"Expected decode_tps percent change 20.0% not found in output.\n"
+        f"Content:\n{content}"
+    )
+
+
+# -- Test 4: absent iter-N rows emits sentinel, not crash --------------------
+
+
+def test_iter_mode_no_rows_emits_sentinel_not_crash(
+    tmp_path: Path,
+) -> None:
+    """iter mode with no iter-N rows writes a sentinel, does not crash.
+
+    A JSONL with only baseline rows and no ``iter-2`` rows must cause the
+    script to exit non-zero with a clear message OR write a sentinel file
+    clearly indicating no iter-2 data — not an uncaught exception.
+    """
+    # Only baseline rows in this JSONL — no iter-2 rows at all.
+    baseline_only = []
+    for task in ("t1", "t2", "t3"):
+        baseline_only += [
+            _make_iter_row(task, session=1, iteration="baseline")
+            for _ in range(3)
+        ]
+
+    jsonl = _write_synthetic_jsonl(tmp_path, baseline_only, [])
+    out = tmp_path / "iter-2-summary.md"
+    result = _run_script_against(jsonl, out, "iter-2")
+
+    # Must not crash with an uncaught exception (which would print a
+    # Python traceback and exit 1 with no user-friendly message).
+    # Accept both exit code 0 (sentinel written) or 1 (error reported).
+    assert result.returncode in (0, 1), (
+        f"Script exited unexpectedly (code {result.returncode}):\n"
+        f"stderr: {result.stderr[:2000]}"
+    )
+
+    # Either: a friendly error message in stderr (not a raw traceback)
+    # OR: an output file containing a sentinel marker.
+    has_friendly_error = (
+        "no iter-2 rows" in result.stderr.lower()
+        or "no iter-2 rows" in result.stdout.lower()
+        or "0 iter-2" in result.stderr.lower()
+        or "0 iter-2" in result.stdout.lower()
+        or "no rows" in result.stderr.lower()
+        or "no rows" in result.stdout.lower()
+    )
+    has_sentinel_file = out.exists() and (
+        "no data" in out.read_text(encoding="utf-8").lower()
+        or "no iter" in out.read_text(encoding="utf-8").lower()
+        or "0 rows" in out.read_text(encoding="utf-8").lower()
+    )
+
+    assert has_friendly_error or has_sentinel_file, (
+        "Expected either a friendly error message or a sentinel output file "
+        f"for missing iter-2 rows.\n"
+        f"stdout: {result.stdout[:500]}\n"
+        f"stderr: {result.stderr[:500]}\n"
+        f"output file exists: {out.exists()}"
+    )
+
+    # Must NOT be a raw Python traceback.
+    assert "Traceback (most recent call last)" not in result.stderr, (
+        "Script crashed with a raw Python traceback instead of a "
+        "friendly error message for missing iter rows."
+    )
+
+
+# -- Test 5: _validate_iteration_for_aggregator accepts/rejects labels -------
+
+
+def test_validate_iteration_for_aggregator_accepts_baseline() -> None:
+    """'baseline' is a valid aggregator iteration label."""
+    agg = _import_aggregator()
+    result = agg._validate_iteration_for_aggregator("baseline")
+    assert result == "baseline"
+
+
+def test_validate_iteration_for_aggregator_accepts_iter_1() -> None:
+    """'iter-1' is a valid aggregator iteration label."""
+    agg = _import_aggregator()
+    result = agg._validate_iteration_for_aggregator("iter-1")
+    assert result == "iter-1"
+
+
+def test_validate_iteration_for_aggregator_accepts_iter_12() -> None:
+    """Multi-digit iter labels are valid (e.g. 'iter-12')."""
+    agg = _import_aggregator()
+    result = agg._validate_iteration_for_aggregator("iter-12")
+    assert result == "iter-12"
+
+
+def test_validate_iteration_for_aggregator_rejects_triage() -> None:
+    """'triage-1' is not a valid aggregator label — must raise ValueError."""
+    import pytest
+
+    agg = _import_aggregator()
+    with pytest.raises((ValueError, SystemExit)):
+        agg._validate_iteration_for_aggregator("triage-1")
+
+
+def test_validate_iteration_for_aggregator_rejects_diag() -> None:
+    """'diag-foo' is not a valid aggregator label — must raise ValueError."""
+    import pytest
+
+    agg = _import_aggregator()
+    with pytest.raises((ValueError, SystemExit)):
+        agg._validate_iteration_for_aggregator("diag-foo")
+
+
+def test_validate_iteration_for_aggregator_rejects_arbitrary() -> None:
+    """Arbitrary labels not matching the schema must be rejected."""
+    import pytest
+
+    agg = _import_aggregator()
+    with pytest.raises((ValueError, SystemExit)):
+        agg._validate_iteration_for_aggregator("my-custom-thing")

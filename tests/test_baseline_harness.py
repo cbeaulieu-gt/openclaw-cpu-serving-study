@@ -9,20 +9,34 @@ Covers:
   ``argparse.add_argument("--session")``.  Must accept any positive
   integer (not just 1 and 2) so that out-of-band triage runs can use
   session ≥ 3 without polluting the canonical baseline rows.
+- ``_run_pytest`` / ``_run_ruff``: subprocess timeout paths added in
+  #10.  When the subprocess exceeds its timeout, the harness must
+  return the zero/sentinel result cleanly without raising or hanging.
 
 Neither import triggers the harness's runtime prerequisites (llama-server,
-Docker, psutil, etc.) because we import the validators directly.
+Docker, psutil, etc.) because we import the validators and scoring
+helpers directly.
 """
 
 from __future__ import annotations
 
 import argparse
+import subprocess
+from pathlib import Path
+from unittest.mock import patch
 
 import pytest
 
+import scripts.baseline as baseline_mod
+
 # Import only the validators — not the full harness — so these tests run
 # without llama-server, Docker, or psutil being present.
-from scripts.baseline import _validate_iteration, _validate_session
+from scripts.baseline import (
+    _run_pytest,
+    _run_ruff,
+    _validate_iteration,
+    _validate_session,
+)
 
 
 # ---------------------------------------------------------------------------
@@ -210,3 +224,132 @@ class TestValidateSessionRejects:
         """Float-looking strings (e.g. '1.5') are rejected."""
         with pytest.raises(argparse.ArgumentTypeError):
             _validate_session("1.5")
+
+
+# ---------------------------------------------------------------------------
+# _run_pytest — subprocess timeout path (per #10)
+# ---------------------------------------------------------------------------
+
+
+class TestRunPytestTimeout:
+    """_run_pytest must return (0, 0) cleanly when pytest times out.
+
+    The monkeypatch lowers PYTEST_TIMEOUT_S to 5 s so the test itself
+    does not block for the full 120 s production value.  A real
+    infinite-loop submission (``while True: pass``) is written to a
+    temp directory and passed as the submission_dir so we exercise the
+    real subprocess.run call path — not a mock — and confirm the
+    TimeoutExpired handler fires and returns the sentinel.
+    """
+
+    def test_returns_zero_zero_on_timeout(
+        self,
+        tmp_path: Path,
+        monkeypatch: pytest.MonkeyPatch,
+        caplog: pytest.LogCaptureFixture,
+    ) -> None:
+        """Infinite-loop submission causes pytest timeout; returns (0, 0).
+
+        Verifies:
+        - Return value is exactly (0, 0) — no exception propagates.
+        - An ERROR-level log message containing "timed out" is emitted.
+        - The whole call completes within PYTEST_TIMEOUT_S + 5 seconds
+          (enforced by the monkeypatched 5 s value, so the wall-clock
+          budget for this test is ≤ 10 s).
+        """
+        # Lower the timeout so the test is fast.
+        monkeypatch.setattr(baseline_mod, "PYTEST_TIMEOUT_S", 5)
+
+        # Write an infinite-loop submission file so pytest hangs on import.
+        submission_dir = tmp_path / "submission"
+        submission_dir.mkdir()
+        (submission_dir / "solution.py").write_text(
+            "def solve():\n    while True:\n        pass\n"
+        )
+
+        # Write a minimal test file that imports the submission to trigger
+        # the hang at collection / import time.
+        test_file = tmp_path / "test_t_timeout.py"
+        test_file.write_text(
+            "import sys\n"
+            f"sys.path.insert(0, {str(submission_dir)!r})\n"
+            "from solution import solve\n"
+            "def test_dummy():\n"
+            "    solve()\n"
+        )
+
+        # Monkeypatch REPO_ROOT so _run_pytest resolves to our temp test file.
+        # _run_pytest builds: REPO_ROOT / "tests" / f"test_{task_id}.py"
+        # We need that to resolve to test_file above.
+        # task_id = "t_timeout" → REPO_ROOT / "tests" / "test_t_timeout.py"
+        fake_root = tmp_path
+        monkeypatch.setattr(baseline_mod, "REPO_ROOT", fake_root)
+        (tmp_path / "tests").mkdir()
+        (tmp_path / "tests" / "test_t_timeout.py").write_text(
+            test_file.read_text()
+        )
+
+        import logging
+
+        with caplog.at_level(logging.ERROR, logger="scripts.baseline"):
+            result = _run_pytest("t_timeout", submission_dir)
+
+        assert result == (0, 0), (
+            f"Expected (0, 0) on timeout but got {result}"
+        )
+        assert any(
+            "timed out" in record.message.lower()
+            for record in caplog.records
+        ), "Expected an ERROR-level 'timed out' log message"
+
+
+# ---------------------------------------------------------------------------
+# _run_ruff — subprocess timeout path (per #10)
+# ---------------------------------------------------------------------------
+
+
+class TestRunRuffTimeout:
+    """_run_ruff must return 0 cleanly when ruff times out.
+
+    Ruff on a single file never naturally hangs, so we use
+    unittest.mock.patch to replace subprocess.run with a callable that
+    raises subprocess.TimeoutExpired immediately.  This is the cleanest
+    approach: we're testing harness behavior, not ruff itself.
+    """
+
+    def test_returns_zero_on_timeout(
+        self,
+        tmp_path: Path,
+        monkeypatch: pytest.MonkeyPatch,
+        caplog: pytest.LogCaptureFixture,
+    ) -> None:
+        """Simulated ruff timeout; harness returns 0 and logs ERROR.
+
+        Verifies:
+        - Return value is 0 (not a fake violation count, per #10 — we
+          log loudly instead of polluting the JSONL with a sentinel).
+        - An ERROR-level log message containing "timed out" is emitted.
+        - No exception propagates out of _run_ruff.
+        """
+        monkeypatch.setattr(baseline_mod, "RUFF_TIMEOUT_S", 5)
+
+        def _fake_run(*args: object, **kwargs: object) -> None:
+            """Immediately raise TimeoutExpired to simulate a ruff hang."""
+            raise subprocess.TimeoutExpired(cmd=args[0], timeout=5)
+
+        submission_dir = tmp_path / "submission"
+        submission_dir.mkdir()
+
+        import logging
+
+        with patch("scripts.baseline.subprocess.run", side_effect=_fake_run):
+            with caplog.at_level(logging.ERROR, logger="scripts.baseline"):
+                result = _run_ruff(submission_dir)
+
+        assert result == 0, (
+            f"Expected 0 on ruff timeout but got {result}"
+        )
+        assert any(
+            "timed out" in record.message.lower()
+            for record in caplog.records
+        ), "Expected an ERROR-level 'timed out' log message"

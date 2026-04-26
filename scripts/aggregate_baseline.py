@@ -23,12 +23,25 @@ For each task in {t1, t2, t3}:
      ``count(functional_score == 30.0) / count(runs) * 100``
    - Per-session breakdown included as a footnote table.
 
-3. Determinism deltas:
+3. Determinism deltas (baseline mode only):
 
    - For each metric in {runtime_ms, decode_tps, peak_rss_mib}:
      ``abs(S1_median - S2_median) / S1_median * 100``
    - Reported as a percentage; not judged (interpretation left to
      the write-up).
+
+Iter mode (``--iteration iter-N``)
+-----------------------------------
+When ``--iteration iter-N`` is passed, the script switches to iter mode:
+
+- Reads the same JSONL as baseline mode.
+- Splits rows into ``baseline`` rows and ``iter-N`` rows.
+- Re-aggregates baseline medians from baseline rows (NOT from the
+  pre-written summary file) so the comparison reference never drifts.
+- Computes per-task per-metric percent change:
+  ``(iter_median - baseline_median) / baseline_median * 100``.
+- Computes per-task correctness pp deltas vs baseline.
+- Writes ``docs/perf-logs/iter-N-summary.md``.
 
 Usage
 -----
@@ -36,12 +49,17 @@ Usage
     uv run python scripts/aggregate_baseline.py \\
         --input path/to/runs.jsonl \\
         --output path/to/summary.md
+    uv run python scripts/aggregate_baseline.py --iteration iter-1
+    uv run python scripts/aggregate_baseline.py --iteration iter-1 \\
+        --input path/to/runs.jsonl \\
+        --output path/to/iter-1-summary.md
 """
 
 from __future__ import annotations
 
 import argparse
 import json
+import re
 import statistics
 from datetime import date
 from pathlib import Path
@@ -58,6 +76,10 @@ SPEED_METRICS = ["runtime_ms", "decode_tps", "peak_rss_mib", "prefill_ms"]
 DELTA_METRICS = ["runtime_ms", "decode_tps", "peak_rss_mib"]
 TASKS = ["t1", "t2", "t3"]
 SESSIONS = [1, 2]
+
+# Regex for valid iter-mode labels.  Baseline mode uses "baseline";
+# iter mode uses "iter-N" where N is a positive integer.
+_ITER_LABEL_RE = re.compile(r"^iter-[1-9]\d*$")
 
 
 # ---------------------------------------------------------------------------
@@ -83,6 +105,38 @@ def _is_diagnostic_row(row: Row) -> bool:
         ``"diag-"``; False otherwise (including missing field).
     """
     return row.get("iteration", "").startswith(_DIAGNOSTIC_PREFIXES)
+
+
+def _validate_iteration_for_aggregator(label: str) -> str:
+    """Validate and return an aggregator iteration label.
+
+    Accepted values are ``"baseline"`` and ``"iter-N"`` (where N is a
+    positive integer, e.g. ``"iter-1"``, ``"iter-12"``).  Diagnostic
+    labels (``"triage-*"``, ``"diag-*"``) and any other arbitrary strings
+    are rejected — they have no canonical aggregation output and must not
+    silently produce empty or misleading summaries.
+
+    Args:
+        label: The iteration label string to validate.
+
+    Returns:
+        The label unchanged when valid.
+
+    Raises:
+        ValueError: When the label is not ``"baseline"`` or an
+            ``iter-N`` pattern.
+    """
+    if label == "baseline":
+        return label
+    if _ITER_LABEL_RE.match(label):
+        return label
+    raise ValueError(
+        f"Invalid --iteration value: {label!r}. "
+        "Accepted values are 'baseline' or 'iter-N' "
+        "(e.g. 'iter-1', 'iter-2'). "
+        "Diagnostic labels ('triage-*', 'diag-*') are not valid for "
+        "canonical aggregation."
+    )
 
 
 def load_measurement_rows(input_path: Path) -> list[Row]:
@@ -588,6 +642,311 @@ def build_summary(rows: list[Row], source_path: Path) -> str:
 
 
 # ---------------------------------------------------------------------------
+# Iter-mode aggregation helpers
+# ---------------------------------------------------------------------------
+
+# Direction annotations for each metric — documents which direction means
+# "better" so the summary is self-explanatory for evaluators reading without
+# project context.
+_METRIC_DIRECTION = {
+    "runtime_ms": "lower is better",
+    "decode_tps": "higher is better",
+    "peak_rss_mib": "lower is better",
+    "prefill_ms": "lower is better",
+}
+
+
+def compute_iter_medians(
+    rows: list[Row],
+    task: str,
+) -> dict[str, float | None]:
+    """Compute per-metric medians for a task across all sessions.
+
+    Used for both baseline-reference medians and iter-N medians in iter
+    mode.  All sessions are pooled (iter mode uses single sessions by
+    default, but pooling keeps the formula symmetric with baseline).
+
+    Args:
+        rows: Rows filtered to a specific iteration label already (caller
+            is responsible for pre-filtering by iteration).
+        task: Task identifier, e.g. ``"t1"``.
+
+    Returns:
+        Dict mapping metric name to median float or ``None`` when all
+        rows for that metric are null.
+    """
+    subset = _rows_for(rows, task, session=None)
+    result: dict[str, float | None] = {}
+    for metric in SPEED_METRICS:
+        non_null = [
+            r[metric]
+            for r in subset
+            if metric in r and r[metric] is not None
+        ]
+        result[metric] = (
+            statistics.median(non_null) if non_null else None
+        )
+    return result
+
+
+def compute_pct_change(
+    baseline_val: float | None,
+    iter_val: float | None,
+) -> float | None:
+    """Compute signed percent change from baseline to iter.
+
+    Formula: ``(iter - baseline) / baseline * 100``.  A negative value
+    means iter is lower (better for runtime_ms/peak_rss_mib/prefill_ms,
+    worse for decode_tps).  A positive value means iter is higher.
+
+    Args:
+        baseline_val: Baseline median, or ``None`` if no data.
+        iter_val: Iter median, or ``None`` if no data.
+
+    Returns:
+        Signed percent change rounded to one decimal, or ``None`` when
+        either input is null.
+    """
+    if baseline_val is None or iter_val is None:
+        return None
+    if baseline_val == 0.0:
+        return None
+    return round((iter_val - baseline_val) / baseline_val * 100, 1)
+
+
+def _fmt_pct_change(value: float | None) -> str:
+    """Format a signed percent change for the iter-mode summary table.
+
+    Positive values are prefixed with ``+`` for clarity.  Null values
+    render as ``"—"`` (em dash) matching the existing ``_fmt`` convention.
+
+    Args:
+        value: Signed percent change float, or ``None``.
+
+    Returns:
+        Formatted string, e.g. ``"-20.0%"``, ``"+5.3%"``, or ``"—"``.
+    """
+    if value is None:
+        return "—"
+    prefix = "+" if value > 0 else ""
+    return f"{prefix}{value:.1f}%"
+
+
+def _fmt_pp_change(value: float | None) -> str:
+    """Format a signed percentage-point correctness delta.
+
+    Args:
+        value: Signed pp change, or ``None``.
+
+    Returns:
+        Formatted string, e.g. ``"+5.0 pp"``, ``"-3.3 pp"``, or ``"—"``.
+    """
+    if value is None:
+        return "—"
+    prefix = "+" if value > 0 else ""
+    return f"{prefix}{value:.1f} pp"
+
+
+def render_iter_speed_table(
+    baseline_medians: dict[str, float | None],
+    iter_medians: dict[str, float | None],
+    task: str,
+    iter_label: str,
+) -> str:
+    """Render the per-task iter-vs-baseline speed table.
+
+    Args:
+        baseline_medians: Per-metric baseline medians for this task.
+        iter_medians: Per-metric iter medians for this task.
+        task: Task identifier, e.g. ``"t1"``.
+        iter_label: Iteration label, e.g. ``"iter-1"``.
+
+    Returns:
+        Markdown string for the table block.
+    """
+    metric_labels = {
+        "runtime_ms": r"runtime\_ms",
+        "decode_tps": r"decode\_tps",
+        "peak_rss_mib": r"peak\_rss\_mib",
+        "prefill_ms": r"prefill\_ms",
+    }
+    lines: list[str] = [
+        f"### Task {task.upper()}",
+        "",
+        f"| Metric | Baseline median | {iter_label} median"
+        " | % change | Direction |",
+        "|---|---:|---:|---:|---|",
+    ]
+    for metric in SPEED_METRICS:
+        b_val = baseline_medians[metric]
+        i_val = iter_medians[metric]
+        pct = compute_pct_change(b_val, i_val)
+        label = metric_labels.get(metric, metric)
+        direction = _METRIC_DIRECTION.get(metric, "")
+        row = (
+            f"| {label}"
+            f" | {_fmt(b_val)}"
+            f" | {_fmt(i_val)}"
+            f" | {_fmt_pct_change(pct)}"
+            f" | ({direction}) |"
+        )
+        lines.append(row)
+    lines.append("")
+    return "\n".join(lines)
+
+
+def render_iter_correctness_table(
+    baseline_rows: list[Row],
+    iter_rows: list[Row],
+    iter_label: str,
+) -> str:
+    """Render the per-task correctness delta table for iter mode.
+
+    Args:
+        baseline_rows: All baseline measurement rows (warmup dropped).
+        iter_rows: All iter-N measurement rows (warmup dropped).
+        iter_label: Iteration label, e.g. ``"iter-1"``.
+
+    Returns:
+        Markdown string for the correctness section.
+    """
+    lines: list[str] = [
+        f"| Task | Baseline TC pass rate | {iter_label} TC pass rate"
+        f" | Δ (pp) | Baseline Full-pass | {iter_label} Full-pass"
+        " | Δ (pp) |",
+        "|---|---:|---:|---:|---:|---:|---:|",
+    ]
+    for task in TASKS:
+        b_corr = compute_correctness(baseline_rows, task)
+        i_corr = compute_correctness(iter_rows, task)
+        tc_delta = round(
+            i_corr["tc_pass_rate"] - b_corr["tc_pass_rate"], 1
+        )
+        fp_delta = round(
+            i_corr["full_pass_rate"] - b_corr["full_pass_rate"], 1
+        )
+        row = (
+            f"| {task.upper()}"
+            f" | {_fmt(b_corr['tc_pass_rate'])}%"
+            f" | {_fmt(i_corr['tc_pass_rate'])}%"
+            f" | {_fmt_pp_change(tc_delta)}"
+            f" | {_fmt(b_corr['full_pass_rate'])}%"
+            f" | {_fmt(i_corr['full_pass_rate'])}%"
+            f" | {_fmt_pp_change(fp_delta)} |"
+        )
+        lines.append(row)
+    lines.append("")
+    return "\n".join(lines)
+
+
+def build_iter_summary(
+    all_rows: list[Row],
+    iteration: str,
+    source_path: Path,
+) -> str:
+    """Assemble the full iter-mode markdown summary.
+
+    Splits ``all_rows`` into baseline rows and iter-N rows, re-aggregates
+    baseline medians from the JSONL (not from the pre-written summary
+    file), and computes per-task per-metric percent changes and
+    correctness pp deltas.
+
+    Args:
+        all_rows: All measurement rows (warmup and diagnostic rows already
+            dropped by ``load_measurement_rows``).
+        iteration: The iter-N label, e.g. ``"iter-1"``.
+        source_path: Path to the source JSONL (for the metadata line).
+
+    Returns:
+        Complete iter-mode markdown string, or an empty-summary sentinel
+        string when no iter-N rows are found.
+
+    Raises:
+        SystemExit: When no iter-N rows are found, prints a friendly
+            message and exits with code 1.
+    """
+    import sys
+
+    baseline_rows = [
+        r for r in all_rows if r.get("iteration") == "baseline"
+    ]
+    iter_rows = [
+        r for r in all_rows if r.get("iteration") == iteration
+    ]
+
+    if not iter_rows:
+        print(
+            f"ERROR: No {iteration!r} rows found in {source_path}. "
+            f"Found {len(baseline_rows)} baseline rows and "
+            f"0 {iteration} rows. "
+            "Run the measurement first, then re-aggregate.",
+            file=sys.stderr,
+        )
+        sys.exit(1)
+
+    today = date.today().isoformat()
+    # Extract numeric suffix for the title (iter-1 -> "1").
+    iter_n = iteration.split("-", 1)[1]
+
+    parts: list[str] = [
+        f"# Iter-{iter_n} Performance Summary",
+        "",
+        f"**Iteration:** {iteration}  ",
+        "**Configuration:** (see iteration wrapper script and decision log)  ",
+        f"**Generated:** {today}  ",
+        f"**Source:** {source_path.name}  ",
+        "**Comparison reference:** baseline rows from same JSONL  ",
+        "**Reasoning budget:** 4096 (per D-033 / D-034)",
+        "",
+        "---",
+        "",
+        f"## Per-Task Speed and Memory — {iteration} vs baseline",
+        "",
+        "Median values only (N = runs for that iteration × task).  "
+        "Units: `runtime_ms` and `prefill_ms` in milliseconds; "
+        "`decode_tps` in tokens/second; `peak_rss_mib` in MiB.  "
+        "% change = (iter − baseline) / baseline × 100.",
+        "",
+    ]
+
+    for task in TASKS:
+        b_medians = compute_iter_medians(baseline_rows, task)
+        i_medians = compute_iter_medians(iter_rows, task)
+        parts.append(
+            render_iter_speed_table(b_medians, i_medians, task, iteration)
+        )
+
+    parts += [
+        "---",
+        "",
+        f"## Per-Task Correctness — {iteration} vs baseline",
+        "",
+        "**TC pass rate:** `sum(tests_passed) / sum(tests_total)` "
+        "across all measurement runs (per D-027).  "
+        "**Full-pass rate:** fraction of runs where "
+        "`functional_score == 30.0`.  "
+        "Δ in percentage points (pp), not relative percent.",
+        "",
+        render_iter_correctness_table(
+            baseline_rows, iter_rows, iteration
+        ),
+        "---",
+        "",
+        "## Notes",
+        "",
+        "- Per D-034, T3 percent-change values need to clear the "
+        "recalibrated noise floor (~76% runtime, ~54% decode\\_tps) "
+        "to be confidently attributable; smaller values reported with "
+        "explicit \"within-noise\" caveats.",
+        "- Per D-027, correctness reported per-task only; never "
+        "aggregated across tasks.",
+        "",
+    ]
+
+    return "\n".join(parts)
+
+
+# ---------------------------------------------------------------------------
 # Entry point
 # ---------------------------------------------------------------------------
 
@@ -596,13 +955,17 @@ def parse_args() -> argparse.Namespace:
     """Parse command-line arguments.
 
     Returns:
-        Parsed namespace with ``input`` and ``output`` Path attributes.
+        Parsed namespace with ``input``, ``output``, and ``iteration``
+        attributes.  ``iteration`` defaults to ``"baseline"`` which
+        preserves the existing behavior.
     """
     parser = argparse.ArgumentParser(
         description=(
             "Aggregate baseline JSONL into a markdown summary. "
             "Drops warmup rows; computes per-task per-session stats, "
-            "correctness rollups, and determinism deltas."
+            "correctness rollups, and determinism deltas. "
+            "Pass --iteration iter-N to produce a per-iter summary "
+            "with percent-change deltas vs baseline rows."
         )
     )
     parser.add_argument(
@@ -617,27 +980,72 @@ def parse_args() -> argparse.Namespace:
     parser.add_argument(
         "--output",
         type=Path,
-        default=Path("docs/perf-logs/baseline-summary.md"),
+        default=None,
         help=(
-            "Destination for the markdown summary "
-            "(default: docs/perf-logs/baseline-summary.md)"
+            "Destination for the markdown summary. "
+            "Defaults to docs/perf-logs/baseline-summary.md in baseline "
+            "mode, or docs/perf-logs/iter-N-summary.md in iter mode."
+        ),
+    )
+    parser.add_argument(
+        "--iteration",
+        type=_validate_iteration_for_aggregator,
+        default="baseline",
+        help=(
+            "Iteration label to aggregate. 'baseline' (default) produces "
+            "the canonical baseline summary. 'iter-N' produces a "
+            "per-iter summary with percent-change deltas vs baseline rows "
+            "in the same JSONL."
         ),
     )
     return parser.parse_args()
 
 
+def _resolve_output(args: argparse.Namespace) -> Path:
+    """Resolve the output path from parsed args.
+
+    When ``--output`` is not specified, the default depends on the
+    iteration mode: baseline mode writes ``baseline-summary.md``;
+    iter-N mode writes ``iter-N-summary.md`` in the same directory.
+
+    Args:
+        args: Parsed argparse namespace.
+
+    Returns:
+        Resolved output ``Path``.
+    """
+    if args.output is not None:
+        return args.output
+    perf_dir = Path("docs/perf-logs")
+    if args.iteration == "baseline":
+        return perf_dir / "baseline-summary.md"
+    # iter-N → iter-N-summary.md
+    return perf_dir / f"{args.iteration}-summary.md"
+
+
 def main() -> None:
-    """Load, aggregate, and write the baseline summary.
+    """Load, aggregate, and write the baseline or iter-mode summary.
+
+    In baseline mode (``--iteration baseline``, the default), produces the
+    canonical two-session summary with determinism deltas.  In iter mode
+    (``--iteration iter-N``), produces a per-iter summary with
+    percent-change deltas vs baseline rows from the same JSONL.
 
     Returns:
         None
     """
     args = parse_args()
+    output_path = _resolve_output(args)
     rows = load_measurement_rows(args.input)
-    summary = build_summary(rows, args.input)
-    args.output.parent.mkdir(parents=True, exist_ok=True)
-    args.output.write_text(summary, encoding="utf-8")
-    print(f"Written: {args.output}")
+
+    if args.iteration == "baseline":
+        summary = build_summary(rows, args.input)
+    else:
+        summary = build_iter_summary(rows, args.iteration, args.input)
+
+    output_path.parent.mkdir(parents=True, exist_ok=True)
+    output_path.write_text(summary, encoding="utf-8")
+    print(f"Written: {output_path}")
 
 
 if __name__ == "__main__":
