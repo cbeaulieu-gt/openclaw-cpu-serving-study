@@ -1,6 +1,6 @@
 # User
 
-This agent is being benchmarked against a fixed task battery (see `docs/methodology.md`). The user is a software engineer evaluating agent serving speed on a consumer-class machine. Each task is a one-shot prompt with no follow-up; the user is not interactive.
+This agent is being benchmarked against a fixed task battery (see `docs/references/methodology.md`). The user is a software engineer evaluating agent serving speed on a consumer-class machine. Each task is a one-shot prompt with no follow-up; the user is not interactive.
 
 User priorities for this benchmark context:
 

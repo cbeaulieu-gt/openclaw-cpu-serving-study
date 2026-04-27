@@ -153,7 +153,7 @@ Write-Host ""
 
 Write-Host "--- Step 5: Commit ---"
 
-git -C "$WorktreePath" add docs/perf-logs/baseline-runs.jsonl docs/perf-logs/baseline-summary.md
+git -C "$WorktreePath" add artifacts/perf-logs/baseline-runs.jsonl artifacts/perf-logs/baseline-summary.md
 if ($LASTEXITCODE -ne 0) {
     throw "git add failed with exit code $LASTEXITCODE."
 }
@@ -181,22 +181,22 @@ Write-Host ""
 
 Write-Host "--- Step 6: Artifact-persistence verification ---"
 
-$jsonlEntry = git -C "$WorktreePath" ls-tree HEAD -- docs/perf-logs/baseline-runs.jsonl
+$jsonlEntry = git -C "$WorktreePath" ls-tree HEAD -- artifacts/perf-logs/baseline-runs.jsonl
 if ($LASTEXITCODE -ne 0) {
     throw "git ls-tree failed with exit code $LASTEXITCODE."
 }
 
-$summaryEntry = git -C "$WorktreePath" ls-tree HEAD -- docs/perf-logs/baseline-summary.md
+$summaryEntry = git -C "$WorktreePath" ls-tree HEAD -- artifacts/perf-logs/baseline-summary.md
 if ($LASTEXITCODE -ne 0) {
     throw "git ls-tree failed with exit code $LASTEXITCODE."
 }
 
 $missingFiles = @()
 if ([string]::IsNullOrWhiteSpace($jsonlEntry)) {
-    $missingFiles += 'docs/perf-logs/baseline-runs.jsonl'
+    $missingFiles += 'artifacts/perf-logs/baseline-runs.jsonl'
 }
 if ([string]::IsNullOrWhiteSpace($summaryEntry)) {
-    $missingFiles += 'docs/perf-logs/baseline-summary.md'
+    $missingFiles += 'artifacts/perf-logs/baseline-summary.md'
 }
 
 if ($missingFiles.Count -gt 0) {

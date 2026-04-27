@@ -8,25 +8,26 @@
 
 ## My Contributions
 
-I'm an experienced ML systems consumer — I build pipelines around models that someone else trained and tuned — but new to the territory of model tuning, quantization internals, inference-engine engineering, and CPU-level optimization, which is the territory this project is *about*. Naming that gap up front justifies the heavy AI-tool use disclosed in the callout above: AI helped me traverse unfamiliar terrain rather than bluff through it. The framing also explains why I emphasized exploring paths over proving gains, and why I documented every methodology choice for interview defense rather than assuming it.
+I'm an experienced ML systems consumer. I have built pipelines around models that someone else trained and tuned but I am new to the territory of model tuning, quantization internals, inference-engine engineering, and CPU-level optimization, which is the territory this project is *about*. This is why I relied on AI/Claude heavily in many aspects of this project: AI helped me traverse unfamiliar terrain rather than bluff through it. This is also why I emphasized exploring paths over proving gains, and why I documented every methodology choice. To try and show what I was thinking at each step as I went into territory unfamililar to me while working on the project deliverable.
 
 **Guidelines I held myself to:**
 
-- **Anti-over-engineering guardrails** — I identified a personal tendency toward over-engineering and asked for explicit guardrails subject to both me and Claude throughout. *Example*: a setup phase had spiralled across five issues building workspace configuration from scratch; a single diagnostic question I asked — *"is there no default configuration? are we trying to build something that already exists?"* — short-circuited the search and led me to adopt the framework's canonical templates instead.
+- **Anti-over-engineering guardrails** — I have a personal tendency toward over-engineering and asked for explicit guardrails subject to both myself and Claude throughout. *Example*: a setup phase had spiralled across five issues building workspace configuration from scratch; a single diagnostic question I asked — *"is there no default configuration? are we trying to build something that already exists?"* — short-circuited the search and led me to adopt the framework's canonical templates instead.
 - **Mandatory decision logging** — every fork-in-the-road captured with rejection rationale + reasoning, so the write-up is defensible. *Example*: my final deployment recommendation picked the broadly-gaining configuration over a flashier one with a single-task quality breakthrough; the log made the trade-off explicit and resistible to recency bias.
 - **Artifact persistence** — every artifact referenced by a committed file must itself be in `git ls-tree`; I tightened the rule in response to a real miss I surfaced mid-project.
-- **Strict reproducibility** — every measurement-affecting choice pinned by exact value (Docker image digest, `llama.cpp` commit, GGUF SHA-256 manifest, Python dependency versions). My goal is not just eval reproducibility but the ability to walk back to any prior step and validate or pivot from there if a result needs to be re-examined.
-- **Project framing** — *"the goal is not to prove optimization gains, it's to explore paths against a baseline."* *Example*: when one task showed wide measurement variance, I chose to fold the noise into Phase 2 interpretation as a constraint rather than expand the measurement budget — accepting honestly what the data could and couldn't say.
+- **Strict reproducibility** — every measurement-affecting choice pinned by exact value (Docker image digest, `llama.cpp` commit, GGUF SHA-256 manifest, Python dependency versions). Variance was (to the best of my ability) reduced by turning model temperature to zero and normalizing the system. My goal is not just eval reproducibility but the ability to walk back to any prior step and validate or pivot from there if a result needs to be re-examined.
+- **Project framing** — *"the goal is not to prove optimization gains, it's to explore paths against a baseline."* *Example*: when one task showed wide measurement variance, I chose to fold the noise into Phase 2 interpretation as a constraint rather than expand the measurement budget — accepting honestly what the data could and couldn't say. 
 
 **Significant contributions and decisions:**
 
-- **Initial rubric** — 100-point five-pillar scoring; baseline-relative performance scoring; dual pass-rate metrics.
-- **Infra setup with Docker** — prebuilt GHCR image pinned by tag *and* digest.
+- **Initial rubric** — 100-point five-pillar scoring; baseline-relative performance scoring; dual pass-rate metrics was my own.
+- **Infra setup with Docker** — I chose the infra setup we would use myself and did my own setup to facilitate the work environment along with the prec prebuilt GHCR image pinned by tag *and* digest.
 - **System configuration: 8 threads / 16 GB / no GPU** — my call to model the consumer-deployment target the brief named.
-- **Phase 2 exploration paths** — vector selection on isolation methodology; F-vector drop; Path B at Iter-1 to validate via Iter-2 rather than abandon the bandwidth framing.
+- **Phase 2 exploration paths** — I chose the specific paths we would pursue: vector selection on isolation methodology; F-vector drop; Path B at Iter-1 to validate via Iter-2 rather than abandon the bandwidth framing.
 - **Manual validations that caught errors:**
   - Phase 1 raw measurement data file was never staged into git; I caught it before downstream work compounded, and the recovery led to the artifact-persistence rule.
   - I observed unbounded model reasoning live during Iter-1 measurement; I traced it to a server-flag default that was not propagating from the agent's `thinkingDefault` config, and the fix was to cap the reasoning budget at the wrapper layer.
+  - I manually validated iter runs at each phase which led to multiple changes to the logging, agent setup, and harness files early on and decided on the correct course of action based on my observations
 - **Repo + artifacts structure** — I decided not just *what* we did here but *how* we did it: the decision-log entry schema (phase tags, parser-friendly field names, schema-changes-as-logged-decisions), the companion references file for citing external sources, the named-deliverables list with mandatory `git ls-tree` audit checkpoints, and the project-specific rules in `CLAUDE.md` that gave Claude pushback authority on guardrail violations. The methodology infrastructure was itself a deliverable.
 
 > *Companion document `docs/phase-3-writeup-deep.md` expands every section below with full mechanism details, the Phase 1/2 setup-difficulty incident reports, and the interaction-term + directional-series sub-tables.*
@@ -37,7 +38,7 @@ I'm an experienced ML systems consumer — I build pipelines around models that 
 
 ## 1. Setup & methodology
 
-**Envelope:** consumer-class CPU at 8-thread cap (`-t 8 -tb 8`), Windows 11 + Docker Desktop, 16 GB RAM design ceiling. The development machine had more cores and RAM available; the 8-thread cap was applied to model the consumer-deployment target the brief named. Reproducibility pins (llama.cpp `b8922`, openclaw container digest, Python dependency pins, GGUF SHA-256 manifest at `docs/sha256-manifest.txt`) are documented in `README.md`.
+**Envelope:** consumer-class CPU at 8-thread cap (`-t 8 -tb 8`), Windows 11 + Docker Desktop, 16 GB RAM design ceiling. The development machine had more cores and RAM available; the 8-thread cap was applied to model the consumer-deployment target the brief named. Reproducibility pins (llama.cpp `b8922`, openclaw container digest, Python dependency pins, GGUF SHA-256 manifest at `artifacts/sha256-manifest.txt`) are documented in `README.md`.
 
 **Setup difficulties.** Phase 1 surfaced a 7-issue config/integration cascade caught at a mandatory smoke-test gate before any measurement run; selected examples:
 

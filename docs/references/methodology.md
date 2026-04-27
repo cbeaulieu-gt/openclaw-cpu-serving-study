@@ -1,6 +1,6 @@
 # Phase 1 Measurement Methodology + Scoring Rubric
 
-**Status:** Canonical, frozen at this commit. Any change to scoring formulas, weights, telemetry fields, or methodology rules below is itself a `D-NNN` decision in `docs/decisions.md` and must update this file in the same commit.
+**Status:** Canonical, frozen at this commit. Any change to scoring formulas, weights, telemetry fields, or methodology rules below is itself a `D-NNN` decision in `docs/references/decisions.md` and must update this file in the same commit.
 
 **Authoritative decision:** D-018 (this file is the spec; D-018 captures the decision that adopted it).
 

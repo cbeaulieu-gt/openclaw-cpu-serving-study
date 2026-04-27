@@ -8,7 +8,7 @@ This project is a take-home assignment for a Senior AI Software Engineer role at
 
 ## Decision Logging (MANDATORY)
 
-Every non-trivial decision made during this project must be captured in `docs/decisions.md`. This is non-negotiable — the final write-up is generated from that log, so missing entries = missing credit.
+Every non-trivial decision made during this project must be captured in `docs/references/decisions.md`. This is non-negotiable — the final write-up is generated from that log, so missing entries = missing credit.
 
 ### What counts as a decision
 
@@ -32,7 +32,7 @@ When Claude records a decision, always ask for the reasoning if the user didn't 
 
 ### Entry format
 
-Append to `docs/decisions.md` using this structure:
+Append to `docs/references/decisions.md` using this structure:
 
 ```markdown
 ## D-NNN [<Phase>] — <short title> — YYYY-MM-DD
@@ -84,7 +84,7 @@ The decision log is expected to be consumed by an extraction/summation script at
 
 ## References (MANDATORY)
 
-Whenever a decision's reasoning cites an external source — a URL, a PDF excerpt, a repo README, a doc page, a PyPI metadata field — that source must be recorded in `docs/references.md` as a numbered reference, and the decision must link to it by ID (e.g. `[R-003]`). The decision log captures *what we decided and why*; the references file captures *what evidence we based it on*. Evaluators reading the Phase 3 write-up need both to verify the reasoning.
+Whenever a decision's reasoning cites an external source — a URL, a PDF excerpt, a repo README, a doc page, a PyPI metadata field — that source must be recorded in `docs/references/references.md` as a numbered reference, and the decision must link to it by ID (e.g. `[R-003]`). The decision log captures *what we decided and why*; the references file captures *what evidence we based it on*. Evaluators reading the Phase 3 write-up need both to verify the reasoning.
 
 ### What belongs in references.md
 
@@ -104,7 +104,7 @@ A reference entry is required whenever a decision's **Context**, **Options consi
 
 ### Entry format
 
-Append to `docs/references.md` using this structure:
+Append to `docs/references/references.md` using this structure:
 
 ```markdown
 ## R-NNN — <short title>
@@ -177,7 +177,7 @@ This rule applies to new entries and to any older entries that get cited in the 
 
 ## Artifact Persistence (CRITICAL — non-negotiable)
 
-This rule exists because `D-031` documented the third unverified-premise process miss in a single session. PR #2 shipped `docs/perf-logs/baseline-summary.md` referencing data in `docs/perf-logs/baseline-runs.jsonl` — but the JSONL itself was never `git add`-ed. The published summary's underlying data was lost when the originating worktree was cleaned up. That is a methodology-load-bearing failure. Phase 2's entire experimental plan (D-028) was anchored to numbers that could not be reproduced. This rule has teeth, and they are intentional.
+This rule exists because `D-031` documented the third unverified-premise process miss in a single session. PR #2 shipped `artifacts/perf-logs/baseline-summary.md` referencing data in `artifacts/perf-logs/baseline-runs.jsonl` — but the JSONL itself was never `git add`-ed. The published summary's underlying data was lost when the originating worktree was cleaned up. That is a methodology-load-bearing failure. Phase 2's entire experimental plan (D-028) was anchored to numbers that could not be reproduced. This rule has teeth, and they are intentional.
 
 **Every artifact referenced by a committed file MUST itself be in git history.** Period. No exceptions for "temporary," "small," "regenerable," or "obvious" artifacts. If a script reads it, a doc summarizes it, a config points at it, or a decision entry cites a number derived from it — it must be in `git ls-tree`.
 
@@ -200,10 +200,10 @@ This rule exists because `D-031` documented the third unverified-premise process
 
 These are the named deliverables. Each must be in `git ls-tree main` before any PR claiming to "complete" the relevant phase merges:
 
-- `docs/perf-logs/baseline-runs.jsonl` — Phase 1 raw measurement data
-- `docs/perf-logs/baseline-summary.md` — Phase 1 aggregated summary
-- `docs/perf-logs/iter-N-summary.md` — Phase 2 per-iter aggregated summaries (one per iter)
-- `docs/decisions.md`, `docs/methodology.md`, `docs/references.md`, `docs/writeup-notes.md`, `docs/interview-prep.md` — decision and methodology documents
+- `artifacts/perf-logs/baseline-runs.jsonl` — Phase 1 raw measurement data
+- `artifacts/perf-logs/baseline-summary.md` — Phase 1 aggregated summary
+- `artifacts/perf-logs/iter-N-summary.md` — Phase 2 per-iter aggregated summaries (one per iter)
+- `docs/references/decisions.md`, `docs/references/methodology.md`, `docs/references/references.md` — decision and methodology documents
 - `configs/openclaw.json` — shared agent config (single file, not per-iter); per-iter differentiation is encoded in `scripts/make-iter-{1,2,3,4}.ps1` via env vars (`LLAMA_MODEL_PATH`, `LLAMA_KV_CACHE_TYPE`, `LLAMA_REASONING_BUDGET`). See D-039 for the spec-drift correction history.
 - `scripts/make-iter-{1,2,3,4}.ps1` — per-iter wrapper scripts (these ARE the realized per-iter "configs")
 - `configs/workspace-template/*.md` — canonical workspace files
@@ -215,7 +215,7 @@ These are the named deliverables. Each must be in `git ls-tree main` before any 
 - `requirements.txt` — pinned Python dependencies for the harness, aggregator, and tests (D-032). Most reproducibility-critical pin: `ruff` (rule changes between minor versions shift the rubric's lint-pillar score).
 - `.gitignore` — must NOT exclude any of the above
 
-GGUF binaries (`*.gguf`) at `I:/ai/open-claw-agent-models/` are the **single explicit exception** — they're large binaries, regenerable from `scripts/build-gguf-ladder.ps1` + the SHA-256 manifest, and live outside the repo by design (D-029, D-030). The manifest itself is committed at `docs/sha256-manifest.txt` so the binaries' identity is anchored in git history; combined with the build script's `$Quants` array (also in `git ls-tree`), this chain of derivability is what makes the binaries safe to exclude.
+GGUF binaries (`*.gguf`) at `I:/ai/open-claw-agent-models/` are the **single explicit exception** — they're large binaries, regenerable from `scripts/build-gguf-ladder.ps1` + the SHA-256 manifest, and live outside the repo by design (D-029, D-030). The manifest itself is committed at `artifacts/sha256-manifest.txt` so the binaries' identity is anchored in git history; combined with the build script's `$Quants` array (also in `git ls-tree`), this chain of derivability is what makes the binaries safe to exclude.
 
 ### How pushback happens
 

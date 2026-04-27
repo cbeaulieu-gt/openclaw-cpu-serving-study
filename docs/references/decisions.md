@@ -53,7 +53,7 @@ Phase tag is one of: [Setup] | [Execution/Baseline] | [Execution/Iter-N] | [Exec
 - **B:** Verbatim-only Reasoning field, with a separate **Interpretation** field for Claude's gloss. Rejected because the user stated their verbatim words are not important for this project.
 
 **Options considered (Q2 — File organization):**
-- **A (chosen):** Single `docs/decisions.md` file containing all decisions across all phases. Phase tags provide grouping; file stays flat.
+- **A (chosen):** Single `docs/references/decisions.md` file containing all decisions across all phases. Phase tags provide grouping; file stays flat.
 - **B:** Sub-files per phase or per domain (meta vs. technical). Rejected because the project scope is small (expected <~20 entries) and the user plans to post-process the log via automated extraction/summation, for which one file is simpler.
 
 **Decision:** (1) Reasoning field may contain paraphrase and interpretation. (2) Keep a single decisions file; rely on phase tags, not file splits, for grouping. (3) **New downstream constraint:** the log will be consumed by an extraction/summation script at write-up time, so field names and header shape must stay stable and machine-parseable.
@@ -510,23 +510,23 @@ Brief-derived framing ("Refactor this function to handle edge cases") drawn from
 
 ---
 
-## D-018 [Execution/Baseline] — Adopt rubric + measurement methodology; spec lives in docs/methodology.md — 2026-04-25
+## D-018 [Execution/Baseline] — Adopt rubric + measurement methodology; spec lives in docs/references/methodology.md — 2026-04-25
 
 **Context:** Phase 1 baseline run was blocked on a frozen rubric and measurement methodology (writeup-notes 2026-04-25 § "Next phase" line 165, plus the rubric draft at `docs/evaluation-rubric-draft.md` from the D-017 commit). The draft committed to a 100-pt rubric structure (10 compiles / 30 functional / 10 lint / 30 runtime / 20 resources) and determinism via greedy decoding, but left open: lint tool + ruleset, resource sampling specifics, runtime definition, non-compiling-output handling, runs per data point, warm-up protocol, and (newly surfaced during ML-engineer sanity-check) token counts, prefill/decode split, and statistical N. With D-017 (battery) and D-016 (thinking + max_tokens + identity) now locked, the methodology is the last gating item before measurements can begin.
 
 **Options considered:**
-- **A (chosen):** Adopt the 5-pillar rubric (with **baseline-relative perf scoring**) + telemetry-and-methodology spec, with the full canonical spec in a new file `docs/methodology.md` and the *decision* (this entry) referencing it. Score stays simple (5 pillars / 100 pts); diagnostic data lives in a separate telemetry log capturing token counts, prefill vs decode split, throughput per phase, and per-run raw perf. N=3 per condition with median + min/max; warm-up = 1 throwaway run per session.
+- **A (chosen):** Adopt the 5-pillar rubric (with **baseline-relative perf scoring**) + telemetry-and-methodology spec, with the full canonical spec in a new file `docs/references/methodology.md` and the *decision* (this entry) referencing it. Score stays simple (5 pillars / 100 pts); diagnostic data lives in a separate telemetry log capturing token counts, prefill vs decode split, throughput per phase, and per-run raw perf. N=3 per condition with median + min/max; warm-up = 1 throwaway run per session.
 - **B:** Inline the full rubric/methodology spec inside this `D-018` entry. Rejected because `decisions.md` is a parser-friendly log (D-001/D-002 schema), not a long-form reference document — a ~150-line spec inside a single entry would either bloat the log or compress the spec to the point of imprecision.
 - **C:** Skip the rubric entirely and report only raw runtime + functional pass-rate. Rejected because the brief explicitly asks for measured quality alongside speed (Phase 3 § "Each iteration: what you changed, the result with measurements, what you learned"); a structured rubric is the cheapest way to make "the result" comparable across iterations.
 - **D:** Score with absolute perf thresholds (e.g. "<60s runtime = 30 pts") instead of baseline-relative. Rejected because we do not know consumer-hardware absolute thresholds in advance, the thresholds would be arbitrary, and the brief's framing ("iteratively improve serving speed") is fundamentally about deltas — baseline-relative scoring matches the question being asked.
 
-**Decision:** Adopt the rubric, telemetry, and methodology as canonically documented in `docs/methodology.md`. Key parameters cited inline for at-a-glance verification:
+**Decision:** Adopt the rubric, telemetry, and methodology as canonically documented in `docs/references/methodology.md`. Key parameters cited inline for at-a-glance verification:
 - **Score:** 10 compiles + 30 functional (fractional) + 10 lint (`ruff` default rules) + 30 runtime (baseline-relative, capped) + 20 resources (baseline-relative, capped) = 100 pts per task per iteration.
 - **Methodology:** Greedy decoding, N=3 per condition (median + min/max), 1 warm-up run per session discarded, wall-clock end-to-end runtime, peak RSS via psutil sampled every 200 ms.
 - **Determinism check (baseline only):** 2 sessions × N=3 = 6 runs per task; observed inter-session gap = noise floor. Phase 2 iteration deltas must exceed it to be claimable.
 - **Telemetry (not scored):** `prompt_tokens`, `think_tokens`, `answer_tokens`, `prefill_ms`, `decode_ms`, `prompt_tps`, `decode_tps`, raw `runtime_ms` and `peak_rss_mib` per run. All from data already exposed by llama-server's response or queryable via psutil — no new instrumentation.
 
-The rubric draft at `docs/evaluation-rubric-draft.md` is **superseded** by `docs/methodology.md` and deleted in the same commit. Decisions.md preserves the reasoning trace; the draft was useful for thinking but two competing methodology files would cause drift.
+The rubric draft at `docs/evaluation-rubric-draft.md` is **superseded** by `docs/references/methodology.md` and deleted in the same commit. Decisions.md preserves the reasoning trace; the draft was useful for thinking but two competing methodology files would cause drift.
 
 **Reasoning:**
 
@@ -547,8 +547,8 @@ The rubric draft at `docs/evaluation-rubric-draft.md` is **superseded** by `docs
 - Future big decisions can use the same decision-references-spec-file pattern (D-018's structural choice becomes a precedent).
 
 **Revisit trigger:**
-- Any change to scoring weights, formulas, telemetry fields, methodology rules, or coverage assumptions in `docs/methodology.md` is itself a `D-NNN` entry that updates `methodology.md` in the same commit. The methodology file is canonical-frozen at this commit.
-- If a Phase 2 iteration breaks an assumption documented in `docs/methodology.md` § 8 (cumulative iterations, caching/warm-up, sampling determinism), the iteration's own decision entry must call it out explicitly so the perf log is interpreted correctly.
+- Any change to scoring weights, formulas, telemetry fields, methodology rules, or coverage assumptions in `docs/references/methodology.md` is itself a `D-NNN` entry that updates `methodology.md` in the same commit. The methodology file is canonical-frozen at this commit.
+- If a Phase 2 iteration breaks an assumption documented in `docs/references/methodology.md` § 8 (cumulative iterations, caching/warm-up, sampling determinism), the iteration's own decision entry must call it out explicitly so the perf log is interpreted correctly.
 - If observed baseline noise floor exceeds 10% (per the determinism check), revisit N (probably bump to N=5 or N=10) before any Phase 2 deltas are claimed.
 
 ---
@@ -645,7 +645,7 @@ Both findings emerged from log inspection during smoke-test debugging, not from 
 - **A (chosen):** Disable both with explicit flags. Add `-fit off` and `--cache-ram 0` to llama-server invocation in the harness.
   - `-fit off`: makes llama.cpp fail loudly if our specified config doesn't fit memory, instead of silently adjusting. No-op on a properly-spec'd machine; loud failure on an under-spec'd machine. Both outcomes are honest.
   - `--cache-ram 0`: disables prompt cache. Every run becomes cold-prefill. Consistent with D-018's "each run is independent" assumption.
-- **B:** Leave both at defaults; document in `docs/methodology.md` that measurements may include auto-fit adjustments and cache effects. Rejected because (i) silent auto-fit is exactly the "it worked on my machine" reproducibility failure mode we want to avoid; (ii) prompt cache directly violates the run-independence assumption that D-018 relies on, so documenting it as "expected behavior" would be papering over a methodology bug.
+- **B:** Leave both at defaults; document in `docs/references/methodology.md` that measurements may include auto-fit adjustments and cache effects. Rejected because (i) silent auto-fit is exactly the "it worked on my machine" reproducibility failure mode we want to avoid; (ii) prompt cache directly violates the run-independence assumption that D-018 relies on, so documenting it as "expected behavior" would be papering over a methodology bug.
 - **C:** Disable only the prompt cache; leave auto-fit at default. Rejected because we have already verified the memory budget, so auto-fit is a no-op for us. Disabling makes the no-op explicit — failing loudly is strictly better than silently adjusting if the config someday becomes wrong.
 
 **Decision:** Add `-fit off` and `--cache-ram 0` to the llama-server invocation in `scripts/baseline.py`'s `_start_llama_server` function, adjacent to the existing `-c 32768` flag (per D-015). Both flags are zero-cost on our setup and provide reproducibility insurance against silent measurement contamination.
@@ -928,7 +928,7 @@ The third paragraph is the load-bearing one for measurement budget — the agent
 
 *Vector set:*
 - **A (chosen):** Weight quantization (Q8_0 → Q5_K_M → Q4_K_M, with Q3_K_M as quality-floor probe) **+** KV-cache quantization (`f16` → `q8_0` → `q4_0`). Both knobs reduce per-token RAM-to-CPU byte transfer; both target independent storage tiers (on-disk weights vs. runtime-allocated cache); together they form a 2D grid of (weight precision × KV precision) configurations.
-- **B:** A only. Rejected — one vector falls below the brief's ≥3 iteration mandate; KV quant is a natural orthogonal axis sharing the same memory-bandwidth-bound mechanism (see `docs/interview-prep.md` § 3).
+- **B:** A only. Rejected — one vector falls below the brief's ≥3 iteration mandate; KV quant is a natural orthogonal axis sharing the same memory-bandwidth-bound mechanism.
 - **C** (llama.cpp runtime flags — `-b`/`-ub`/`--mmap`/threading split): Rejected — multi-knob, individually small effects easily lost in the determinism noise floor (~5% per-session per `methodology.md` § 3); changes don't compose into a single coherent write-up theme.
 - **D** (custom llama.cpp build with hardware-tuned compile flags): Rejected — custom build is a time sink that risks the 4-hour budget; gains uncertain on the same x86 silicon.
 - **E** (speculative decoding): Rejected — no suitable draft model available for Qwen3.5-0.8B; integration cost is prohibitive at this scope.
@@ -961,7 +961,7 @@ The third paragraph is the load-bearing one for measurement budget — the agent
 **Revisit trigger:**
 
 - If Iter-1's weight quant produces *much less* speedup than the bandwidth-bound prediction (e.g. <1.3× for Q8 → Q4), the memory-bandwidth assumption is wrong or incomplete; pause and diagnose before continuing to Iter-2.
-- If Iter-2's KV quant produces *more* speedup than expected (significantly larger than predicted by KV's share of bandwidth bill), the assumed weight-vs-KV split is wrong; revisit `docs/interview-prep.md` § 4.4 math before reporting Iter-3.
+- If Iter-2's KV quant produces *more* speedup than expected (significantly larger than predicted by KV's share of bandwidth bill), the assumed weight-vs-KV split is wrong; revisit the bandwidth-split math before reporting Iter-3.
 - If Iter-3's combined result diverges sharply from `Iter-1 + Iter-2` (interaction term large in magnitude), surface it as a reportable finding rather than treat it as a bug — the interaction itself is decision-making material.
 - If A+B genuinely underdeliver across all three iterations and no clear story emerges, revisit F (or another rejected vector) via a new decision entry rather than silently expanding scope.
 
@@ -972,17 +972,17 @@ The third paragraph is the load-bearing one for measurement budget — the agent
 **Context:** Reviewing D-028's locked Phase 2 plan against the GGUF ladder built in D-014 surfaced a scope mismatch: the ladder includes 4 quant levels (Q8_0, Q5_K_M, Q4_K_M, Q3_K_M) but the locked plan only schedules 2 (Q8_0 baseline + Q4_K_M for Iter-1 and Iter-3). Q5_K_M is unused entirely; Q3_K_M was filed as "contingent quality-floor probe" without being scheduled as a measurement. User flagged this as premature-scope work in D-014 and asked whether the ladder should be retroactively trimmed or whether we should add Q3 measurement to honor the build.
 
 **Options considered:**
-- **A (chosen):** Add Q3_K_M as **Iter-4** (Q3_K_M weights, `f16` KV cache). Same isolation methodology as D-028 (measured against the same Q8_0/f16 baseline, not against Iter-1). Q5_K_M remains unused; flag the over-build as a scoping miss in `docs/writeup-notes.md`.
+- **A (chosen):** Add Q3_K_M as **Iter-4** (Q3_K_M weights, `f16` KV cache). Same isolation methodology as D-028 (measured against the same Q8_0/f16 baseline, not against Iter-1). Q5_K_M remains unused; flag the over-build as a scoping miss in the write-up.
 - **B:** Drop Q3_K_M from the plan entirely. Accept D-014's full-ladder build as sunk cost; report 4 ladder rungs built, 2 used. Rejected — Q3 has measurement value as a quality-floor probe and the marginal cost is one ~30-minute session, well inside the slack budget.
 - **C:** Add both Q3_K_M and Q5_K_M as Iter-4a / Iter-4b. Rejected — Q5 sits mid-ladder between Q8 and Q4 and adds curve density without addressing a meaningful question (Q4 already represents mid-aggression; Q5 wouldn't reveal a new floor or a new break).
 
-**Decision:** Add **Iter-4 = Q3_K_M weights, `f16` KV cache**. Same protocol as D-028 (same task battery, same N=3 measurement runs + warmup, same metrics, same isolation comparison against Q8_0/f16 baseline). Q5_K_M remains built-but-unused; acknowledged in `writeup-notes.md` as the over-build's residual cost.
+**Decision:** Add **Iter-4 = Q3_K_M weights, `f16` KV cache**. Same protocol as D-028 (same task battery, same N=3 measurement runs + warmup, same metrics, same isolation comparison against Q8_0/f16 baseline). Q5_K_M remains built-but-unused; acknowledged in the write-up as the over-build's residual cost.
 
 **Reasoning** (paraphrased from user):
 
-*On adding Q3 as Iter-4:* User wants to push the quality floor explicitly. T1 and T2 already show very high baseline performance (T1 effectively saturated, T2 near-saturated outside agent-variance runs); they likely have headroom to tolerate aggressive quantization. T3 has much less headroom and is expected to break first. If that per-task asymmetry holds at Q3, it directly motivates a **Phase 3 write-up framing around split-modality deployment** — easy tasks routed to extreme-quant configs for maximum throughput, complex tasks routed to a less-aggressive baseline configuration with full thinking mode. Conceptually similar to how reasoning-model "think hard" / "think harder" budgets work, but applied at deployment-time *precision* rather than runtime token budget. **Forward-looking framing only — we are not building a router; we are producing data that would inform such a design.** See `docs/writeup-notes.md` for the full framing seed.
+*On adding Q3 as Iter-4:* User wants to push the quality floor explicitly. T1 and T2 already show very high baseline performance (T1 effectively saturated, T2 near-saturated outside agent-variance runs); they likely have headroom to tolerate aggressive quantization. T3 has much less headroom and is expected to break first. If that per-task asymmetry holds at Q3, it directly motivates a **Phase 3 write-up framing around split-modality deployment** — easy tasks routed to extreme-quant configs for maximum throughput, complex tasks routed to a less-aggressive baseline configuration with full thinking mode. Conceptually similar to how reasoning-model "think hard" / "think harder" budgets work, but applied at deployment-time *precision* rather than runtime token budget. **Forward-looking framing only — we are not building a router; we are producing data that would inform such a design.**
 
-*On the D-014 over-build:* This is a real instance of speculative-generality (CLAUDE.md anti-over-engineering: "parameterizing for a variant that doesn't exist yet"). The script (`scripts/build-gguf-ladder.ps1`) was right-sized — parameterized, runs the same conversion per quant level. But invoking it to actually build all 4 levels before scoping the iteration plan was premature: the plan didn't yet justify Q5 or Q3 as scheduled measurements. Recovery: use 3 of 4 rungs (Q8, Q4, Q3) as real measurements; Q5 stays unused and is acknowledged in `writeup-notes.md` rather than silently buried. Honest disclosure of the miss is more defensible than retroactively trimming the ladder pretending it was always 3 rungs.
+*On the D-014 over-build:* This is a real instance of speculative-generality (CLAUDE.md anti-over-engineering: "parameterizing for a variant that doesn't exist yet"). The script (`scripts/build-gguf-ladder.ps1`) was right-sized — parameterized, runs the same conversion per quant level. But invoking it to actually build all 4 levels before scoping the iteration plan was premature: the plan didn't yet justify Q5 or Q3 as scheduled measurements. Recovery: use 3 of 4 rungs (Q8, Q4, Q3) as real measurements; Q5 stays unused and is acknowledged in the write-up rather than silently buried. Honest disclosure of the miss is more defensible than retroactively trimming the ladder pretending it was always 3 rungs.
 
 **Expected consequence:**
 
@@ -1003,11 +1003,11 @@ The third paragraph is the load-bearing one for measurement budget — the agent
 
 ## D-030 [Execution/Cross] — Correct factual error: D-014 ladder is `{Q8_0, Q6_K, Q5_K_M, Q4_K_M}`, not `{Q8_0, Q5_K_M, Q4_K_M, Q3_K_M}` as D-029 stated; add `Q3_K_M` to the build script — 2026-04-26
 
-**Context:** When verifying the rebuilt GGUF ladder after D-029's relocation refactor merged (commit `c95a4d3`), the artifacts at `I:/ai/open-claw-agent-models/` showed `{Q8_0, Q6_K, Q5_K_M, Q4_K_M}` — not `{Q8_0, Q5_K_M, Q4_K_M, Q3_K_M}` as multiple downstream documents had stated. The build script `scripts/build-gguf-ladder.ps1` (line 11 + line 75: `$Quants = @('Q8_0', 'Q6_K', 'Q5_K_M', 'Q4_K_M')`) is the canonical truth, and D-014's own decision entry in this file (line 336 + line 346) correctly names the 4 rungs as `{Q8_0, Q6_K, Q5_K_M, Q4_K_M}`. The factually-wrong claim originated in D-028's prose ("Q8_0 → Q5_K_M → Q4_K_M, with Q3_K_M as quality-floor probe") and propagated forward into D-029, the writeup-notes "D-014 ladder over-build" retro paragraph, the body of GitHub Issue #6, and the expected-outcomes table in `docs/interview-prep.md` § 5. It did **not** propagate into `docs/methodology.md` (which references D-029 only by reference, not by rung name).
+**Context:** When verifying the rebuilt GGUF ladder after D-029's relocation refactor merged (commit `c95a4d3`), the artifacts at `I:/ai/open-claw-agent-models/` showed `{Q8_0, Q6_K, Q5_K_M, Q4_K_M}` — not `{Q8_0, Q5_K_M, Q4_K_M, Q3_K_M}` as multiple downstream documents had stated. The build script `scripts/build-gguf-ladder.ps1` (line 11 + line 75: `$Quants = @('Q8_0', 'Q6_K', 'Q5_K_M', 'Q4_K_M')`) is the canonical truth, and D-014's own decision entry in this file (line 336 + line 346) correctly names the 4 rungs as `{Q8_0, Q6_K, Q5_K_M, Q4_K_M}`. The factually-wrong claim originated in D-028's prose ("Q8_0 → Q5_K_M → Q4_K_M, with Q3_K_M as quality-floor probe") and propagated forward into D-029, the writeup-notes "D-014 ladder over-build" retro paragraph, and the body of GitHub Issue #6. It did **not** propagate into `docs/references/methodology.md` (which references D-029 only by reference, not by rung name).
 
 **Options considered:**
 - **A (chosen):** Add `Q3_K_M` to the build script's `$Quants` array, rebuild that one rung (~5 min), correct all downstream references. Iter-4 (Q3_K_M weights × f16 KV) proceeds as D-029 specified.
-- **B:** Drop Iter-4 entirely. Accept Q4_K_M as the deepest measured rung; Phase 2 becomes a 3-iteration arc. Issue #6 closes as "won't fix — based on misstatement." Rejected — losing the floor probe weakens or collapses the split-modality framing seed in writeup-notes, which is one of the strongest write-up artifacts; the cost of restoring Q3 (a few minutes of CPU time on a re-quantization) is far smaller than the value of the floor data.
+- **B:** Drop Iter-4 entirely. Accept Q4_K_M as the deepest measured rung; Phase 2 becomes a 3-iteration arc. Issue #6 closes as "won't fix — based on misstatement." Rejected — losing the floor probe weakens or collapses the split-modality write-up framing; the cost of restoring Q3 (a few minutes of CPU time on a re-quantization) is far smaller than the value of the floor data.
 - **C:** Repurpose Iter-4 to use the now-existing `Q6_K` rung (between Q8 and Q5). Rejected — Q6 is not a floor probe (Q6→Q4 isn't expected to break anything Q4 alone wouldn't already break); pivots Iter-4's purpose from "find the quality floor" to "trace the precision-vs-speed curve at fine resolution," changing the framing seed without justification.
 - **D:** Build all 5 rungs (Q8/Q6/Q5/Q4/Q3) and add an opportunistic Iter-5 covering Q6_K. Rejected — adds an iteration to a plan locked at 4; trips the project's anti-over-engineering rule (named anti-pattern: scope creep / "might as well").
 
@@ -1026,10 +1026,8 @@ The deeper reasoning behind Option A:
 - Iter-4 plan unchanged from D-029 (Q3_K_M weights × f16 KV).
 - Build script gains one rung in `$Quants`; user rebuilds, Q3_K_M GGUF appears in `I:/ai/open-claw-agent-models/`.
 - Documents corrected in this same commit:
-  - `docs/decisions.md` — D-028 and D-029 prose stays (per "never renumber"); this entry is the canonical correction reference.
-  - `docs/writeup-notes.md` "D-014 ladder over-build" retro updated with correct rung names + corrected utilization rate (60%, not 75%) + a short companion paragraph capturing this as a second instance of unverified-premise process miss.
-  - `docs/interview-prep.md` § 2 ladder summary line and § 5 expected-outcomes table reformulated around the actually-measured configs (Q8 baseline, Q4 Iter-1, Q3 Iter-4) rather than a Q8→Q5→Q4→Q3 ladder we never measured.
-  - `docs/methodology.md` requires no edits — its references to D-029 remain accurate after the rebuild (Q3 will be present at Iter-4 time).
+  - `docs/references/decisions.md` — D-028 and D-029 prose stays (per "never renumber"); this entry is the canonical correction reference.
+  - `docs/references/methodology.md` requires no edits — its references to D-029 remain accurate after the rebuild (Q3 will be present at Iter-4 time).
 - GitHub Issue #6 body updated to reflect the actual ladder + correction reference.
 - Phase 3 write-up gains an honest "what we got wrong and how we caught it" paragraph paired with the D-014 over-build retro — strong decision-making transparency material the brief explicitly grades.
 
@@ -1042,10 +1040,10 @@ The deeper reasoning behind Option A:
 
 ## D-031 [Execution/Baseline] — Phase 1 baseline JSONL was never committed; re-run baseline + harden artifact-persistence verification rules — 2026-04-26
 
-**Context:** During Phase 2 prep work (after PR #2 merged Phase 1 to main and the `phase-1-baseline` worktree was cleaned up), the dispatched `code-writer` sub-agent flagged 5 test failures all rooted in `FileNotFoundError: docs/perf-logs/baseline-runs.jsonl`. Investigation confirmed:
+**Context:** During Phase 2 prep work (after PR #2 merged Phase 1 to main and the `phase-1-baseline` worktree was cleaned up), the dispatched `code-writer` sub-agent flagged 5 test failures all rooted in `FileNotFoundError: artifacts/perf-logs/baseline-runs.jsonl`. Investigation confirmed:
 
-- `git log --all -- docs/perf-logs/baseline-runs.jsonl` returns empty — the file was **never** committed in any branch.
-- `git ls-tree main -- docs/perf-logs/` returns only `baseline-summary.md`, not `baseline-runs.jsonl`.
+- `git log --all -- artifacts/perf-logs/baseline-runs.jsonl` returns empty — the file was **never** committed in any branch.
+- `git ls-tree main -- artifacts/perf-logs/` returns only `baseline-summary.md`, not `baseline-runs.jsonl`.
 - `.gitignore` does NOT exclude `*.jsonl` — the omission was a `git add` oversight at PR #2 time, not a deliberate exclusion.
 - The orphaned `.worktrees/phase-1-baseline/` directory is empty (4 KB metadata only); the original JSONL is irrecoverable.
 - No `openclaw-response-*.json` raw backups exist elsewhere on the filesystem.
@@ -1054,7 +1052,7 @@ This is the **third unverified-premise process miss in this session** — D-014 
 
 **Options considered:**
 
-- **A (chosen):** Re-run the full Phase 1 baseline measurement (2 sessions × N=3 measurement runs + warmup per task = ~66 min total measurement). Regenerate `docs/perf-logs/baseline-summary.md` from the new data. Commit BOTH files to `phase-2-iter-1` branch with explicit `git ls-tree HEAD --` verification before any PR opens. If new numbers diverge from published values by more than the published noise floor, log a follow-up decision adjusting Phase 2 predictions and noting which write-up artifacts need revision before they ship. Harden CLAUDE.md (project + global) with explicit artifact-persistence verification rules to prevent a fourth instance.
+- **A (chosen):** Re-run the full Phase 1 baseline measurement (2 sessions × N=3 measurement runs + warmup per task = ~66 min total measurement). Regenerate `artifacts/perf-logs/baseline-summary.md` from the new data. Commit BOTH files to `phase-2-iter-1` branch with explicit `git ls-tree HEAD --` verification before any PR opens. If new numbers diverge from published values by more than the published noise floor, log a follow-up decision adjusting Phase 2 predictions and noting which write-up artifacts need revision before they ship. Harden CLAUDE.md (project + global) with explicit artifact-persistence verification rules to prevent a fourth instance.
 - **B:** Skip the re-run; treat the published `baseline-summary.md` as canonical-but-unauditable baseline; new JSONL accumulates Phase 2 iter data only. Rejected by the user — "we need the raw data ... if our data varies drastically I am in trouble." The brief explicitly grades reproducibility, and Phase 2 plans (D-028) anchor predictions to baseline numbers; without auditable baseline data the entire downstream framing rests on a claim that cannot be verified by anyone reading the deliverables.
 - **C:** Run a single-session baseline (~33 min) instead of two sessions. Rejected — loses the Phase 1 determinism check that produced the published noise floor (`runtime_ms` 8.7%). Without two sessions, there is no Phase 1 noise floor to compare Phase 2 deltas against; Iter-3's own determinism re-run can compensate but moves a Phase 1 methodology guarantee into a Phase 2 derived claim. Methodology weakness for ~30 minutes saved is a bad trade for a project being graded on methodology rigor.
 
@@ -1071,8 +1069,8 @@ The user's framing makes the methodology stakes explicit:
 **Expected consequence:**
 
 - User runs the baseline re-run: `python scripts/baseline.py --iteration baseline --session 1` then `--session 2`, in the `phase-2-iter-1` worktree. ~66 min total measurement time. Within the 4-hour project budget but tightening the slack (Phase 2 was budgeted ~2.5 hours; total now ~3.2 hours).
-- New `docs/perf-logs/baseline-runs.jsonl` is committed to `phase-2-iter-1` along with a regenerated `docs/perf-logs/baseline-summary.md`. Both files end up in `git ls-tree HEAD -- docs/perf-logs/`. **The verification step is mandatory** — Claude must run `git ls-tree HEAD -- docs/perf-logs/baseline-runs.jsonl` and confirm a blob entry is returned before moving to Iter-1 work.
-- If new numbers diverge from published values by more than the published noise floor (`runtime_ms` 8.7%, `decode_tps` 2.5%, `peak_rss_mib` 2.4%) for any task, log a follow-up decision (D-NNN) adjusting Phase 2 predictions and noting which write-up artifacts (interview-prep § 5 expected-outcomes table, methodology § 6 budget table, writeup-notes seeds) need revision before they ship.
+- New `artifacts/perf-logs/baseline-runs.jsonl` is committed to `phase-2-iter-1` along with a regenerated `artifacts/perf-logs/baseline-summary.md`. Both files end up in `git ls-tree HEAD -- artifacts/perf-logs/`. **The verification step is mandatory** — Claude must run `git ls-tree HEAD -- artifacts/perf-logs/baseline-runs.jsonl` and confirm a blob entry is returned before moving to Iter-1 work.
+- If new numbers diverge from published values by more than the published noise floor (`runtime_ms` 8.7%, `decode_tps` 2.5%, `peak_rss_mib` 2.4%) for any task, log a follow-up decision (D-NNN) adjusting Phase 2 predictions and noting which write-up artifacts need revision before they ship.
 - Project CLAUDE.md gains a new "Artifact Persistence (CRITICAL — non-negotiable)" section with mandatory pre-PR and post-merge verification checkpoints. Specific named deliverables for this project are listed.
 - User-global CLAUDE.md (`C:/Users/chris/.claude/CLAUDE.md`) gains a "Verify Artifact Persistence" section that applies to all future projects, not just this one.
 - README's reproducibility section gains explicit language about which files must be committed, with a `git ls-tree` verification example for the relevant deliverables directory.
@@ -1080,7 +1078,7 @@ The user's framing makes the methodology stakes explicit:
 
 **Revisit trigger:**
 
-- If the re-run produces dramatically different correctness numbers (e.g. T2 full-pass rate shifts from 50% to 0%), the agent's stochastic behavior is wider than the original 6 measurement runs sampled. Bump baseline from N=3 per session to N=5 and document. The split-modality framing seed in writeup-notes will need rewriting if this happens.
+- If the re-run produces dramatically different correctness numbers (e.g. T2 full-pass rate shifts from 50% to 0%), the agent's stochastic behavior is wider than the original 6 measurement runs sampled. Bump baseline from N=3 per session to N=5 and document. The split-modality framing in the write-up will need rewriting if this happens.
 - If, after the re-run, additional artifacts referenced by committed files are found missing in `git ls-tree`, treat each as its own correction entry. Do NOT batch — preserves the per-fork audit trail.
 - If the new CLAUDE.md "Artifact Persistence" rule produces false positives (verification overhead slows the work disproportionately), revisit the wording — but do **not** relax the rule itself. The rule is the tightest guardrail this project has against losing more measurement data, and tightening it cost this much already.
 
@@ -1090,7 +1088,7 @@ The user's framing makes the methodology stakes explicit:
 
 **Context:** Immediately after D-031 logged the missing `baseline-runs.jsonl`, the user flagged a parallel reproducibility gap: the project depends on four Python packages (`psutil`, `pytest`, `pytest-json-report`, `ruff`) but no `requirements.txt` / `requirements.in` / `pyproject.toml` was committed. The README's install step was `uv pip install psutil pytest pytest-json-report ruff` with no version pins. Same root-cause family as D-031: a deliverable references something whose state isn't pinned in the repo. Different artifact (Python deps vs raw measurement data), same reproducibility consequence.
 
-The reproducibility stakes are highest for `ruff`: the rubric (`docs/methodology.md` § 1) scores 10 points when `ruff check <submission>` returns zero violations. Ruff adds, removes, and renames rules between minor versions, which means a different ruff version can produce different violation counts on the same agent submission. This shifts the **lint-pillar score** between iterations even when the code under test is unchanged — a methodologically invalid comparison if iters use different ruff versions. `psutil` is similarly exposed (RSS-sampling API has shifted across major versions, would shift `peak_rss_mib` numbers). `pytest` and `pytest-json-report` are less exposed but still worth pinning for stable test/aggregator behavior.
+The reproducibility stakes are highest for `ruff`: the rubric (`docs/references/methodology.md` § 1) scores 10 points when `ruff check <submission>` returns zero violations. Ruff adds, removes, and renames rules between minor versions, which means a different ruff version can produce different violation counts on the same agent submission. This shifts the **lint-pillar score** between iterations even when the code under test is unchanged — a methodologically invalid comparison if iters use different ruff versions. `psutil` is similarly exposed (RSS-sampling API has shifted across major versions, would shift `peak_rss_mib` numbers). `pytest` and `pytest-json-report` are less exposed but still worth pinning for stable test/aggregator behavior.
 
 **Options considered:**
 
@@ -1122,7 +1120,7 @@ The reproducibility stakes are highest for `ruff`: the rubric (`docs/methodology
 
 **Context:** During the Phase 1 baseline re-run after D-031/D-032 hardening landed (commit `40efbbd`), session 1 produced **2 of 3 hard timeouts on T3** despite all configs being verifiably clean against HEAD (`git diff HEAD configs/ tasks/` returned empty), the openclaw container digest matching D-009 (`sha256:1e6e1b56...`), and the HF source revision matching R-015 (`2fc06364...`). Systematic regression, not stochastic clustering — the probability of 3-of-4 timeouts under the original 17% timeout rate is roughly 1.7%, well below noise.
 
-Investigation of `docs/perf-logs/_runtime/llama-server-session1.log` revealed:
+Investigation of `artifacts/perf-logs/_runtime/llama-server-session1.log` revealed:
 
 ```
 reasoning-budget: activated, budget=2147483647 tokens
@@ -1219,14 +1217,14 @@ What's left is below this floor — CPU floating-point non-associativity, multi-
 - The interpretation thresholds for Phase 2 deltas update: T1/T2 metrics use original-style noise tolerance; T3 metrics use the post-D-033 wider noise floor.
 - The post-D-033 `baseline-summary.md` becomes the canonical Phase 1 reference. The originally-published `baseline-summary.md` (in `main`'s tree from PR #2) is recategorized as historical pre-D-033 data; the Phase 3 write-up should disclose this transition explicitly when comparing to those numbers.
 - Iter-3's determinism re-run (already specced in D-028) becomes especially informative: if Iter-3 session-to-session variance is *tighter* than Phase 1 baseline's wide T3 number, we have evidence that the wide floor was a Phase 1 sampling artifact, not a structural T3 property at this configuration. Either result is reportable and useful.
-- The Phase 3 write-up gains an explicit "what's claimable vs what's observable" methodology framing that the brief grades positively. Per `docs/writeup-notes.md`'s "Project framing: explore paths, not prove gains" paragraph, the methodology section should *open* with the Shape A vs Shape B distinction.
+- The Phase 3 write-up gains an explicit "what's claimable vs what's observable" methodology framing that the brief grades positively. The methodology section should *open* with the "explore paths, not prove gains" framing — distinguishing what is claimable from what is observable.
 
 **Revisit trigger:**
 
 - If Iter-3's determinism re-run shows much tighter session-to-session variance on T3 than Phase 1 baseline did, surface as evidence that the wide floor was a Phase 1-specific clustering artifact; consider whether the Phase 1 baseline summary needs an addendum.
 - If Phase 2 measurements consistently produce within-noise deltas on T3 across multiple iters, the rubric's runtime/resource pillars on T3 effectively become uninformative for Phase 2. Document this in the write-up; argue from T1/T2 + cross-task consistency instead.
 - If a future project expansion lifts the 4-hour budget cap, run additional baseline sessions to retroactively tighten the noise floor and produce cleaner Phase 2 attributions. Not anticipated within current scope.
-- If the agent's stochastic API-confusion failure mode on T2 (set vs list vs dict bugs) becomes visibly *worse* under Phase 2 quantization, that is itself a finding — it would empirically support the split-modality framing seed in writeup-notes (simple tasks tolerate aggressive quant; harder ones don't).
+- If the agent's stochastic API-confusion failure mode on T2 (set vs list vs dict bugs) becomes visibly *worse* under Phase 2 quantization, that is itself a finding — it would empirically support the split-modality deployment framing (simple tasks tolerate aggressive quant; harder ones don't).
 
 ---
 
@@ -1264,7 +1262,7 @@ D-028's literal language: *"If Iter-1's weight quant produces much less speedup 
 3. Profiling-based diagnosis (Path A) goes deeper than the project's 4-hour budget supports; we can SUGGEST it as future work without doing it.
 4. Pivoting the methodology mid-stream (Path C) loses cross-iter consistency, which is more damaging than running the original plan with refined interpretation.
 
-The user's agreement reflects the project's "explore paths, not prove gains" framing (per `docs/writeup-notes.md`'s project-framing paragraph). Iter-1's negative result on the *predicted magnitude* is itself an exploration finding, not a project failure.
+The user's agreement reflects the project's "explore paths, not prove gains" framing. Iter-1's negative result on the *predicted magnitude* is itself an exploration finding, not a project failure.
 
 ### The refined mechanism (the new working hypothesis)
 
@@ -1288,7 +1286,7 @@ This is consistent with published llama.cpp benchmarks if read carefully — Q4 
 Iter-2 (Q8_0 weights × q4_0 KV cache) tests a *different* dequant economics:
 
 - **KV-cache reads** are simpler than weight reads. The cached values are quantized at write time and read back as quantized. The dequant path for KV is more straightforward — often inline in the attention kernel with f16 fallback paths well-optimized.
-- KV-cache reads are also a **smaller fraction of per-token bandwidth** than weight reads (per `docs/interview-prep.md` § 4.4 math). Even with cleaner dequant, the absolute speedup will be smaller.
+- KV-cache reads are also a **smaller fraction of per-token bandwidth** than weight reads. Even with cleaner dequant, the absolute speedup will be smaller.
 - Iter-2 is therefore the cleaner test of "*is bandwidth-bound theory salvageable at all?*" If KV quant gives even 1.1–1.2× decode_tps (consistent with the smaller bandwidth-share argument), the refined mechanism holds. If it gives ~0% gain, bandwidth-bound is dead at this configuration.
 
 ### Quality regression patterns (per-task asymmetry)
@@ -1339,7 +1337,7 @@ D-035 named this iteration as the load-bearing test of the refined mechanism: *"
 The mechanism for KV-quant being bandwidth-bound (not compute-bound, unlike weight K-quants):
 - KV cache reads happen during attention computation. Each generated token reads the full KV tensor for context. Higher precision = more bytes per read = more bandwidth pressure.
 - KV quant uses simpler quantization than weight K-quants — `q4_0` is uniform 4-bit (one scaling factor per block), not the more elaborate K-quant scheme. The dequant path is simpler and has cleaner SIMD vectorization.
-- Per-token KV-cache bandwidth share is smaller than weight bandwidth share (per `docs/interview-prep.md` § 4.4 math), but the savings translate directly because the dequant overhead doesn't eat them.
+- Per-token KV-cache bandwidth share is smaller than weight bandwidth share, but the savings translate directly because the dequant overhead doesn't eat them.
 
 **Finding 2 — Asymmetric prefill / decode cost (NEW, unexpected).** Look at `prefill_ms` deltas: T1 **-22.8%**, T2 **+129.6%**, T3 **+102.3%**. Decode wins; prefill loses on tasks with long prompts (T2/T3 multi-turn agent loops re-prefill the growing context every turn).
 

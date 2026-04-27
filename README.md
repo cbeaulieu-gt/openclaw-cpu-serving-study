@@ -1,6 +1,6 @@
 # open-claw-agent — Intel take-home assignment
 
-A reproducibility-first take-home for the Senior AI Software Engineer role at Intel. The task: get the [`openclaw`](https://github.com/openclaw/openclaw) coding agent running locally with [`Qwen3.5-0.8B`](https://huggingface.co/Qwen/Qwen3.5-0.8B) on consumer-class CPU hardware, establish a baseline measurement, then iteratively improve serving speed across at least three Phase 2 optimization iterations. The deliverable's value is in the **decision-making**, not the speedup number — see `docs/decisions.md` for the full rationale trace and `docs/writeup-notes.md` for narrative context.
+A reproducibility-first take-home for the Senior AI Software Engineer role at Intel. The task: get the [`openclaw`](https://github.com/openclaw/openclaw) coding agent running locally with [`Qwen3.5-0.8B`](https://huggingface.co/Qwen/Qwen3.5-0.8B) on consumer-class CPU hardware, establish a baseline measurement, then iteratively improve serving speed across at least three Phase 2 optimization iterations. The deliverable's value is in the **decision-making**, not the speedup number — see `docs/references/decisions.md` for the full rationale trace.
 
 ## Prerequisites
 
@@ -40,7 +40,7 @@ Run from the repo root (or any worktree):
 
 This downloads `Qwen/Qwen3.5-0.8B` from HuggingFace (revision `2fc06364715b967f1860aea9cf38778875588b17`, R-015), converts BF16 to F16 to Q8_0/Q6_K/Q5_K_M/Q4_K_M GGUFs using the pinned llama.cpp b8922 conversion tools, and writes the final quantized GGUFs + a SHA256 manifest to `I:\ai\open-claw-agent-models\` (the default `OutputDir`). Ephemeral build artifacts (source clone, venv, F16 intermediate) go to `.models/` inside the worktree and are gitignored. Takes ~3-5 min on a recent CPU. Sizes: F16 1.52 GB, Q8_0 812 MB, Q6_K 630 MB, Q5_K_M 585 MB, Q4_K_M 528 MB.
 
-**Why rebuild rather than download:** D-014 self-converts the ladder using a pinned llama.cpp version so the conversion math is reproducible from one tagged source. The script's outputs match `bartowski/Qwen_Qwen3.5-0.8B-GGUF` byte-for-byte at matching quants (writeup-notes 2026-04-25 § Build outcome) — that match is itself a side-quest validation that the conversion is deterministic.
+**Why rebuild rather than download:** D-014 self-converts the ladder using a pinned llama.cpp version so the conversion math is reproducible from one tagged source. The script's outputs match `bartowski/Qwen_Qwen3.5-0.8B-GGUF` byte-for-byte at matching quants — that match is itself a side-quest validation that the conversion is deterministic.
 
 ### 4. Install Python runtime dependencies
 
@@ -54,7 +54,7 @@ uv pip install -r requirements.txt
 
 ## Running the Phase 1 baseline
 
-The harness (`scripts/baseline.py`) is a single Python script that manages llama-server's lifecycle, invokes openclaw per task via `docker run`, captures telemetry, runs hidden tests + lint, scores per `docs/methodology.md`, and appends to `docs/perf-logs/baseline-runs.jsonl`. See the script's module docstring for full CLI details.
+The harness (`scripts/baseline.py`) is a single Python script that manages llama-server's lifecycle, invokes openclaw per task via `docker run`, captures telemetry, runs hidden tests + lint, scores per `docs/references/methodology.md`, and appends to `artifacts/perf-logs/baseline-runs.jsonl`. See the script's module docstring for full CLI details.
 
 The baseline is intentionally a **two-session manual sequence** — the determinism check (per D-018 / methodology § 3) requires inspecting session 1 results before committing to session 2.
 
@@ -67,8 +67,8 @@ python scripts\baseline.py --task t1 --session 1 --skip-warmup --n 1
 ```
 
 Inspect:
-- `docs\perf-logs\baseline-runs.jsonl` — one JSON row, populated with telemetry
-- `docs\perf-logs\_runtime\openclaw-response-t1-s1-r1.json` — raw openclaw response (validates the D-016 wire-mapping for thinking traces)
+- `artifacts\perf-logs\baseline-runs.jsonl` — one JSON row, populated with telemetry
+- `artifacts\perf-logs\_runtime\openclaw-response-t1-s1-r1.json` — raw openclaw response (validates the D-016 wire-mapping for thinking traces)
 - `submissions\t1\s1-r1\` — the agent's output
 
 ### Step 2 — Full session 1 (~25 min)
@@ -95,15 +95,15 @@ After both sessions complete, the JSONL log has all 24 measurement rows + 6 warm
 uv run python scripts\aggregate_baseline.py
 ```
 
-This regenerates `docs/perf-logs/baseline-summary.md` from the JSONL. See the file for medians, runtime/resource scores, noise floor, and per-task correctness rollups.
+This regenerates `artifacts/perf-logs/baseline-summary.md` from the JSONL. See the file for medians, runtime/resource scores, noise floor, and per-task correctness rollups.
 
 ### Step 5 — Verify artifact persistence (MANDATORY — see CLAUDE.md "Artifact Persistence")
 
 Per `CLAUDE.md` § Artifact Persistence (D-031), before claiming Phase 1 is complete, run:
 
 ```powershell
-git ls-tree HEAD -- docs/perf-logs/baseline-runs.jsonl
-git ls-tree HEAD -- docs/perf-logs/baseline-summary.md
+git ls-tree HEAD -- artifacts/perf-logs/baseline-runs.jsonl
+git ls-tree HEAD -- artifacts/perf-logs/baseline-summary.md
 ```
 
 Both commands must return a blob entry (a line containing the filename + a SHA hash). If either returns empty, the file is in the working tree but **not committed** — `git add` and re-commit before claiming Phase 1 is done. This step exists because PR #2 originally shipped without `baseline-runs.jsonl`, and the loss of that data triggered a full re-run plus a session of methodology hardening (D-031). Do not skip this verification.
@@ -132,7 +132,7 @@ Run from the worktree root:
 
 Single-session run (~25-30 min); no inspection pause (D-028 specifies single sessions for Phase 2 iters except Iter-3, which gets two sessions for the Phase 2 determinism check).
 
-After completion, `docs/perf-logs/iter-1-summary.md` is generated by `scripts/aggregate_baseline.py --iteration iter-1`. The aggregator re-aggregates baseline rows from the same JSONL (not from the pre-written `baseline-summary.md`) and computes per-task per-metric percent change vs baseline, plus per-task correctness pp deltas.
+After completion, `artifacts/perf-logs/iter-1-summary.md` is generated by `scripts/aggregate_baseline.py --iteration iter-1`. The aggregator re-aggregates baseline rows from the same JSONL (not from the pre-written `baseline-summary.md`) and computes per-task per-metric percent change vs baseline, plus per-task correctness pp deltas.
 
 ## Phase 2 Iter-2: `scripts/make-iter-2.ps1`
 
@@ -146,7 +146,7 @@ Run from the worktree root:
 
 The wrapper performs pre-run cleanup (`submissions/`, `_runtime/openclaw-response-*.json`, `_runtime/llama-server-session*.log`) before invoking the harness — addresses a gap surfaced during Iter-1 setup where stale state from previous attempts could persist.
 
-After completion, `docs/perf-logs/iter-2-summary.md` is generated with delta computations vs baseline rows from the same JSONL.
+After completion, `artifacts/perf-logs/iter-2-summary.md` is generated with delta computations vs baseline rows from the same JSONL.
 
 ## Phase 2 Iter-3: `scripts/make-iter-3.ps1`
 
@@ -158,11 +158,11 @@ Run from the worktree root:
 .\scripts\make-iter-3.ps1
 ```
 
-**Two-session run with mandatory inspection pause.** Unlike Iter-1 and Iter-2 (single sessions), Iter-3 runs two sessions per D-028's Phase 2 determinism check. The script pauses between sessions with a `Read-Host` prompt so you can inspect session 1 rows in `docs\perf-logs\baseline-runs.jsonl` before committing to session 2. This pause is methodology-mandated and mirrors the same determinism-check pattern in `make-baseline.ps1`. The script is **not unattended**; you press Enter to continue.
+**Two-session run with mandatory inspection pause.** Unlike Iter-1 and Iter-2 (single sessions), Iter-3 runs two sessions per D-028's Phase 2 determinism check. The script pauses between sessions with a `Read-Host` prompt so you can inspect session 1 rows in `artifacts\perf-logs\baseline-runs.jsonl` before committing to session 2. This pause is methodology-mandated and mirrors the same determinism-check pattern in `make-baseline.ps1`. The script is **not unattended**; you press Enter to continue.
 
 The wrapper performs pre-run cleanup (`submissions/`, `_runtime/openclaw-response-*.json`, `_runtime/llama-server-session*.log`) once before session 1 only — this addresses the same stale-state gap fixed during Iter-1 setup. `baseline-runs.jsonl` is never removed.
 
-Aggregation runs **once after both sessions complete** (not after each session). The `--iteration iter-3` aggregator mode reads all iter-3 rows across both sessions from the same JSONL and writes a single `docs/perf-logs/iter-3-summary.md` with per-task delta vs baseline.
+Aggregation runs **once after both sessions complete** (not after each session). The `--iteration iter-3` aggregator mode reads all iter-3 rows across both sessions from the same JSONL and writes a single `artifacts/perf-logs/iter-3-summary.md` with per-task delta vs baseline.
 
 Expected duration: ~55-65 min total (session 1 ~25 min + inspection pause + session 2 ~25 min + aggregation + commit/verify).
 
@@ -182,7 +182,7 @@ Run from the worktree root:
 
 The wrapper performs pre-run cleanup (`submissions/`, `_runtime/openclaw-response-*.json`, `_runtime/llama-server-session*.log`) before invoking the harness — same pattern used by Iter-2 and Iter-3. `baseline-runs.jsonl` is never removed.
 
-After completion, `docs/perf-logs/iter-4-summary.md` is generated by `scripts/aggregate_baseline.py --iteration iter-4` with delta computations vs baseline rows from the same JSONL. Expected duration: ~25-30 min.
+After completion, `artifacts/perf-logs/iter-4-summary.md` is generated by `scripts/aggregate_baseline.py --iteration iter-4` with delta computations vs baseline rows from the same JSONL. Expected duration: ~25-30 min.
 
 Per D-037 predictions for Iter-4:
 - **decode_tps**: expected *lower* than Iter-1's 1.05x gain (Q3_K_M dequant CPU overhead exceeds bandwidth savings at this hardware config).
@@ -194,11 +194,11 @@ Per D-037 predictions for Iter-4:
 
 | Path | Status | Purpose |
 |---|---|---|
-| `docs/perf-logs/baseline-runs.jsonl` | Committed | Per-run JSON rows (one per task per run); canonical perf data |
-| `docs/perf-logs/baseline-summary.md` | Committed (after aggregation) | Human-readable summary table + noise-floor doc |
+| `artifacts/perf-logs/baseline-runs.jsonl` | Committed | Per-run JSON rows (one per task per run); canonical perf data |
+| `artifacts/perf-logs/baseline-summary.md` | Committed (after aggregation) | Human-readable summary table + noise-floor doc |
 | `submissions/<task>/s<S>-r<R>/` | Gitignored | Per-run agent outputs (`hello.py`, `two_sum.py`, `parser.py` + `validators.py`) |
-| `docs/perf-logs/_runtime/llama-server-session<N>.log` | Gitignored | Raw llama-server stdout/stderr per session; local diagnostic only |
-| `docs/perf-logs/_runtime/openclaw-response-<task>-s<S>-r<R>.json` | Gitignored | Raw openclaw JSON per run; for post-mortem inspection |
+| `artifacts/perf-logs/_runtime/llama-server-session<N>.log` | Gitignored | Raw llama-server stdout/stderr per session; local diagnostic only |
+| `artifacts/perf-logs/_runtime/openclaw-response-<task>-s<S>-r<R>.json` | Gitignored | Raw openclaw JSON per run; for post-mortem inspection |
 
 Submissions and runtime logs are deliberately not committed — they're large, regenerable, and not the deliverable. The perf log JSONL captures everything the methodology cares about.
 
@@ -233,16 +233,15 @@ Any non-default env var values used during a measurement run **must be documente
 | File | Purpose |
 |---|---|
 | `CLAUDE.md` | Project rules: decision-logging mandate, references mandate, anti-over-engineering guardrails, explanation-style rule |
-| `docs/decisions.md` | Full append-only decision log (D-001 onward); parser-friendly schema, drives the Phase 3 write-up |
-| `docs/methodology.md` | Canonical rubric + measurement methodology spec (the contract D-018 references) |
-| `docs/references.md` | External-source citations (R-001 onward); URLs + verbatim quotes for load-bearing claims |
-| `docs/writeup-notes.md` | User-voiced narrative scratch for Phase 3 — observations, lessons learned, AI-tool disclosure |
+| `docs/references/decisions.md` | Full append-only decision log (D-001 onward); parser-friendly schema, drives the Phase 3 write-up |
+| `docs/references/methodology.md` | Canonical rubric + measurement methodology spec (the contract D-018 references) |
+| `docs/references/references.md` | External-source citations (R-001 onward); URLs + verbatim quotes for load-bearing claims |
 | `docs/Take_home_assignment_Intel.pdf` | Original brief (the authoritative spec) |
 | `docs/Take_home_assignment_Intel.txt` | Plain-text extraction of the brief (note: drops PDF hyperlink annotations) |
 
 ## GGUF artifact location
 
-Quantized GGUF **binaries** live **outside the repo** at `I:\ai\open-claw-agent-models\` (Windows) by convention. The build script defaults to this path via the `-OutputDir` parameter. The accompanying **SHA-256 manifest** is the exception: it is written *inside* the repo at `docs/sha256-manifest.txt` so the binaries' identity is anchored in git history even though the binaries themselves are too large to commit.
+Quantized GGUF **binaries** live **outside the repo** at `I:\ai\open-claw-agent-models\` (Windows) by convention. The build script defaults to this path via the `-OutputDir` parameter. The accompanying **SHA-256 manifest** is the exception: it is written *inside* the repo at `artifacts/sha256-manifest.txt` so the binaries' identity is anchored in git history even though the binaries themselves are too large to commit.
 
 **Why outside the repo:** During Phase 1, the ladder was built inside `.worktrees/phase-1-baseline/` (via the old `OutputRoot` default). When that worktree was removed after the Phase 1 PR merged, the GGUFs were lost with it. Decoupling the final GGUF location from the git branch lifecycle prevents this from recurring (D-029 process learning).
 
@@ -260,12 +259,14 @@ $env:LLAMA_SERVER_BINARY = "C:\tools\llama.cpp\b8922\llama-server.exe"
 # baseline.py, which then reads configs/openclaw.json.
 ```
 
-For deeper context on the D-014 self-build rationale and Phase 1 ladder outcome, see `docs/writeup-notes.md` § "D-014 ladder over-build — process learning".
+For deeper context on the D-014 self-build rationale and Phase 1 ladder outcome, see `docs/references/decisions.md` § D-014.
 
 ## Status
 
-**Phase 1 setup arc complete** — D-001 through D-018 logged and shipped. Toolchain pinned (D-006 through D-014), task battery frozen (D-017), thinking mode + identity + max_tokens locked (D-016), rubric + methodology canonical (D-018, with spec in `docs/methodology.md`). Measurement harness committed (`scripts/baseline.py`).
+**Project complete.** All three phases shipped:
 
-**Phase 1 baseline run pending** — the harness runs locally; the JSONL perf log + summary close Issue #1 once committed.
+- **Phase 1** — toolchain pinned, task battery frozen, baseline measured. See `artifacts/perf-logs/baseline-summary.md`.
+- **Phase 2** — 4 optimization iterations completed (Iter-1 through Iter-4). Recommended deployment: **Iter-2 (Q8 weights × q4_0 KV cache)** — 18–27% decode_tps gain, 16–31% memory savings, no quality regression. Per-iter summaries in `artifacts/perf-logs/iter-{1..4}-summary.md`.
+- **Phase 3** — write-up at `docs/phase-3-writeup.md` (canonical, 1,527 words) and `docs/phase-3-writeup-deep.md` (companion, 3,407 words with TOC).
 
-**Phase 2 (optimization iterations) not started** — branching strategy deferred per D-007 until optimization paths are chosen.
+Decision log: `docs/references/decisions.md` (39 entries, D-001 through D-039).

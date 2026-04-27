@@ -13,8 +13,8 @@
       3. Inherits LLAMA_REASONING_BUDGET=4096 from the baseline cap (D-033).
       4. Performs pre-run cleanup of stale state:
            - submissions/ directory
-           - docs/perf-logs/_runtime/openclaw-response-*.json
-           - docs/perf-logs/_runtime/llama-server-session*.log
+           - artifacts/perf-logs/_runtime/openclaw-response-*.json
+           - artifacts/perf-logs/_runtime/llama-server-session*.log
          This addresses a gap surfaced during Iter-1 setup where stale
          state from previous attempts could persist and affect results.
          NOTE: baseline-runs.jsonl is NOT removed -- it is the canonical
@@ -24,7 +24,7 @@
          iters except Iter-3, which gets two sessions for the Phase 2
          determinism check.)
       6. Aggregates with aggregate_baseline.py --iteration iter-2, writing
-         docs/perf-logs/iter-2-summary.md.
+         artifacts/perf-logs/iter-2-summary.md.
       7. Commits both baseline-runs.jsonl (updated) and iter-2-summary.md.
       8. Verifies both artifacts are in git ls-tree HEAD (CLAUDE.md
          Artifact Persistence rule).
@@ -143,16 +143,16 @@ $submissionsDir = Join-Path $WorktreePath 'submissions'
 Remove-Item -Recurse -Force $submissionsDir -ErrorAction SilentlyContinue
 Write-Host "  Removed: submissions/ (if present)"
 
-$runtimeDir = Join-Path $WorktreePath 'docs\perf-logs\_runtime'
+$runtimeDir = Join-Path $WorktreePath 'artifacts\perf-logs\_runtime'
 $openclawResponses = Join-Path $runtimeDir 'openclaw-response-*.json'
 Remove-Item -Force $openclawResponses -ErrorAction SilentlyContinue
-Write-Host "  Removed: docs/perf-logs/_runtime/openclaw-response-*.json (if present)"
+Write-Host "  Removed: artifacts/perf-logs/_runtime/openclaw-response-*.json (if present)"
 
 $serverLogs = Join-Path $runtimeDir 'llama-server-session*.log'
 Remove-Item -Force $serverLogs -ErrorAction SilentlyContinue
-Write-Host "  Removed: docs/perf-logs/_runtime/llama-server-session*.log (if present)"
+Write-Host "  Removed: artifacts/perf-logs/_runtime/llama-server-session*.log (if present)"
 
-Write-Host "  Preserved: docs/perf-logs/baseline-runs.jsonl (canonical data store)"
+Write-Host "  Preserved: artifacts/perf-logs/baseline-runs.jsonl (canonical data store)"
 Write-Host "Pre-run cleanup complete."
 Write-Host ""
 
@@ -200,7 +200,7 @@ Write-Host ""
 
 Write-Host "--- Step 3: Commit ---"
 
-git -C "$WorktreePath" add docs/perf-logs/baseline-runs.jsonl docs/perf-logs/iter-2-summary.md
+git -C "$WorktreePath" add artifacts/perf-logs/baseline-runs.jsonl artifacts/perf-logs/iter-2-summary.md
 if ($LASTEXITCODE -ne 0) {
     throw "git add failed with exit code $LASTEXITCODE."
 }
@@ -229,22 +229,22 @@ Write-Host ""
 
 Write-Host "--- Step 4: Artifact-persistence verification ---"
 
-$jsonlEntry = git -C "$WorktreePath" ls-tree HEAD -- docs/perf-logs/baseline-runs.jsonl
+$jsonlEntry = git -C "$WorktreePath" ls-tree HEAD -- artifacts/perf-logs/baseline-runs.jsonl
 if ($LASTEXITCODE -ne 0) {
     throw "git ls-tree (baseline-runs.jsonl) failed with exit code $LASTEXITCODE."
 }
 
-$summaryEntry = git -C "$WorktreePath" ls-tree HEAD -- docs/perf-logs/iter-2-summary.md
+$summaryEntry = git -C "$WorktreePath" ls-tree HEAD -- artifacts/perf-logs/iter-2-summary.md
 if ($LASTEXITCODE -ne 0) {
     throw "git ls-tree (iter-2-summary.md) failed with exit code $LASTEXITCODE."
 }
 
 $missingFiles = @()
 if ([string]::IsNullOrWhiteSpace($jsonlEntry)) {
-    $missingFiles += 'docs/perf-logs/baseline-runs.jsonl'
+    $missingFiles += 'artifacts/perf-logs/baseline-runs.jsonl'
 }
 if ([string]::IsNullOrWhiteSpace($summaryEntry)) {
-    $missingFiles += 'docs/perf-logs/iter-2-summary.md'
+    $missingFiles += 'artifacts/perf-logs/iter-2-summary.md'
 }
 
 if ($missingFiles.Count -gt 0) {

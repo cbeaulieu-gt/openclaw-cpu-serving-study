@@ -21,7 +21,7 @@
                     by default so the (large, regenerable) binary lifecycle is
                     decoupled from git branch lifecycle (D-029 process learning).
       Manifest    - the SHA256 manifest covering OutputDir's GGUFs is written
-                    INTO the repo at docs/sha256-manifest.txt. This anchors the
+                    INTO the repo at artifacts/sha256-manifest.txt. This anchors the
                     binaries' identity in git history without committing the
                     binaries themselves; reproducers verify their rebuild matches.
 
@@ -37,7 +37,7 @@
     outside the repo by default so that removing a git worktree does not
     destroy the built artifacts (D-029 process learning from Phase 1, where
     the ladder was lost when the worktree was removed). The SHA256 manifest
-    is NOT written here - it goes into the repo at docs/sha256-manifest.txt.
+    is NOT written here - it goes into the repo at artifacts/sha256-manifest.txt.
     Will be created if it does not exist.
     Default: I:\ai\open-claw-agent-models
 
@@ -111,10 +111,10 @@ $F16File           = Join-Path $OutputRoot 'qwen3.5-0.8b-f16.gguf'
 
 # Derived paths under OutputDir (deliverables - survive worktree removal)
 # Manifest is the EXCEPTION: small text file, anchors binary identity in git
-# history. Written into the repo at docs/sha256-manifest.txt so that
-# `git ls-tree main -- docs/sha256-manifest.txt` returns a blob.
+# history. Written into the repo at artifacts/sha256-manifest.txt so that
+# `git ls-tree main -- artifacts/sha256-manifest.txt` returns a blob.
 $RepoRoot          = [System.IO.Path]::GetFullPath((Join-Path $PSScriptRoot '..'))
-$Manifest          = Join-Path $RepoRoot 'docs\sha256-manifest.txt'
+$Manifest          = Join-Path $RepoRoot 'artifacts\sha256-manifest.txt'
 
 Write-Host "OutputRoot (build artifacts): $OutputRoot"
 Write-Host "OutputDir  (final GGUFs):     $OutputDir"

@@ -1,6 +1,6 @@
 # References
 
-This file is the append-only record of external sources cited in project decisions. See `CLAUDE.md` for the rules. Each entry has a stable `R-NNN` ID; decisions in `docs/decisions.md` link to references by ID (e.g. `[R-003]`).
+This file is the append-only record of external sources cited in project decisions. See `CLAUDE.md` for the rules. Each entry has a stable `R-NNN` ID; decisions in `docs/references/decisions.md` link to references by ID (e.g. `[R-003]`).
 
 ---
 

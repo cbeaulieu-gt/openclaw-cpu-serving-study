@@ -71,7 +71,7 @@ The pattern across all five is the same — a premise assumed rather than verifi
 
 **Why these choices:** the brief grades **decision-making, not absolute speedups**. The methodology shape is therefore *exploratory* — establish a reliable reference point, attribute observed deltas to specific knobs, document what's measurable vs. swamped by variance. Per-task pass-rate metrics (test-case pass rate primary, full-pass rate secondary) avoid floor effects that single full-pass scoring would hide on T3.
 
-**Baseline numbers (Q8_0 weights × f16 KV, two sessions, N=6 measurement runs per task; full data in `docs/perf-logs/baseline-runs.jsonl`):**
+**Baseline numbers (Q8_0 weights × f16 KV, two sessions, N=6 measurement runs per task; full data in `artifacts/perf-logs/baseline-runs.jsonl`):**
 
 | Task | Runtime median | decode_tps median | Test-case pass rate | Full-pass rate |
 |---|---:|---:|---:|---:|
@@ -83,7 +83,7 @@ Noise floor (worst session-to-session delta): `runtime_ms` 8.7%, `decode_tps` 2.
 
 ## 3. Iteration 1: Q4_K_M weights × f16 KV cache
 
-**What changed.** Replaced Q8_0 weights with Q4_K_M (4-bit mixed K-quant) on disk via `LLAMA_MODEL_PATH`. KV cache stays f16. Single session, N=3 per task. **Why we expected it to help:** the bandwidth-bound theory predicted Q8 → Q4 (2× byte reduction at the weight tier) would produce ~1.5–1.8× decode speedup, modulo dequant overhead. CPU LLM decode at consumer hardware is RAM-bandwidth-limited because each generated token reads every weight from RAM into CPU registers; halving the bytes per weight should nearly halve decode time per token. Per-iter aggregated numbers in `docs/perf-logs/iter-1-summary.md`.
+**What changed.** Replaced Q8_0 weights with Q4_K_M (4-bit mixed K-quant) on disk via `LLAMA_MODEL_PATH`. KV cache stays f16. Single session, N=3 per task. **Why we expected it to help:** the bandwidth-bound theory predicted Q8 → Q4 (2× byte reduction at the weight tier) would produce ~1.5–1.8× decode speedup, modulo dequant overhead. CPU LLM decode at consumer hardware is RAM-bandwidth-limited because each generated token reads every weight from RAM into CPU registers; halving the bytes per weight should nearly halve decode time per token. Per-iter aggregated numbers in `artifacts/perf-logs/iter-1-summary.md`.
 
 **Result.**
 
@@ -102,7 +102,7 @@ Median decode speedup is ≈1.05×, far below the 1.5–1.8× pre-registered pre
 
 ## 4. Iteration 2: Q8_0 weights × q4_0 KV cache
 
-**What changed.** Reverted weights to Q8_0 (baseline); quantized KV cache to q4_0 via `--cache-type-k q4_0 --cache-type-v q4_0` (`LLAMA_KV_CACHE_TYPE` env var added to harness). Single session, N=3. Per-iter numbers in `docs/perf-logs/iter-2-summary.md`. **Why we expected it to help.** Per the refined mechanism from Iter-1, KV-cache quantization has *different dequant economics* than weight K-quants — `q4_0` is uniform 4-bit (single scaling factor per block) with simpler SIMD vectorization, and KV reads happen during attention (smaller bandwidth share than weight reads but the dequant overhead doesn't eat the savings). If bandwidth-bound theory has any residual validity, KV-quant is where it should show.
+**What changed.** Reverted weights to Q8_0 (baseline); quantized KV cache to q4_0 via `--cache-type-k q4_0 --cache-type-v q4_0` (`LLAMA_KV_CACHE_TYPE` env var added to harness). Single session, N=3. Per-iter numbers in `artifacts/perf-logs/iter-2-summary.md`. **Why we expected it to help.** Per the refined mechanism from Iter-1, KV-cache quantization has *different dequant economics* than weight K-quants — `q4_0` is uniform 4-bit (single scaling factor per block) with simpler SIMD vectorization, and KV reads happen during attention (smaller bandwidth share than weight reads but the dequant overhead doesn't eat the savings). If bandwidth-bound theory has any residual validity, KV-quant is where it should show.
 
 **Result.**
 
@@ -122,7 +122,7 @@ Median decode speedup ≈1.21×, clearing the pre-registered >1.2× refined-mech
 
 ## 5. Iteration 3: Q4_K_M weights × q4_0 KV cache combined
 
-**What changed.** Both knobs simultaneously — Q4_K_M weights and q4_0 KV cache. Two sessions × N=3 (the only Phase 2 iter to run two sessions, per the Phase 2 determinism-check requirement). Per-iter numbers in `docs/perf-logs/iter-3-summary.md`. **Why we expected it to help.** The orthogonal-storage-tier hypothesis predicted the combined gain would be ~ multiplicative if knobs were independent: Iter-1 (1.05×) × Iter-2 (1.21×) ≈ 1.27× decode speedup. Iter-3 was designed as both *the maximum-speedup configuration on this 2D grid* and *the interaction-term measurement* via `Iter-3 − (Iter-1 + Iter-2)`.
+**What changed.** Both knobs simultaneously — Q4_K_M weights and q4_0 KV cache. Two sessions × N=3 (the only Phase 2 iter to run two sessions, per the Phase 2 determinism-check requirement). Per-iter numbers in `artifacts/perf-logs/iter-3-summary.md`. **Why we expected it to help.** The orthogonal-storage-tier hypothesis predicted the combined gain would be ~ multiplicative if knobs were independent: Iter-1 (1.05×) × Iter-2 (1.21×) ≈ 1.27× decode speedup. Iter-3 was designed as both *the maximum-speedup configuration on this 2D grid* and *the interaction-term measurement* via `Iter-3 − (Iter-1 + Iter-2)`.
 
 **Result.**
 
@@ -150,7 +150,7 @@ Median speedup 1.31×, slightly exceeding the multiplicative prediction. T1/T2 s
 
 ## 6. Iteration 4: Q3_K_M weights × f16 KV cache — quality-floor probe
 
-**What changed.** Pushed weight quantization to Q3_K_M (3-bit mixed K-quant, the deepest GGUF rung built); reverted KV cache to f16 (no KV-quant). Single session, N=3. Per-iter numbers in `docs/perf-logs/iter-4-summary.md`. **Why we expected it to help / hurt.** This iteration was designed primarily as a *hypothesis-distinguishing experiment*: if Iter-2/3's T3 quality benefit was driven by KV-noise-as-regularization, removing the KV-quant should *reverse* T3's improvement. If the benefit was Q-weights-specific, deeper weight quantization should continue or amplify it. Decode-side prediction: per the refined mechanism from Iter-1, deeper weight K-quant means even more dequant overhead — Q3 was expected to give *less* speedup than Iter-1's already-flat 1.05×, possibly turning negative.
+**What changed.** Pushed weight quantization to Q3_K_M (3-bit mixed K-quant, the deepest GGUF rung built); reverted KV cache to f16 (no KV-quant). Single session, N=3. Per-iter numbers in `artifacts/perf-logs/iter-4-summary.md`. **Why we expected it to help / hurt.** This iteration was designed primarily as a *hypothesis-distinguishing experiment*: if Iter-2/3's T3 quality benefit was driven by KV-noise-as-regularization, removing the KV-quant should *reverse* T3's improvement. If the benefit was Q-weights-specific, deeper weight quantization should continue or amplify it. Decode-side prediction: per the refined mechanism from Iter-1, deeper weight K-quant means even more dequant overhead — Q3 was expected to give *less* speedup than Iter-1's already-flat 1.05×, possibly turning negative.
 
 **Result.**
 

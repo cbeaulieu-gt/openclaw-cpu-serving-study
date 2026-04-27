@@ -2,8 +2,8 @@
 
 Starts llama-server, runs openclaw against the three task prompts (t1, t2,
 t3) for N measurement runs per task (default N=3), collects telemetry, scores
-each run against docs/methodology.md § 1, and appends JSON rows to
-docs/perf-logs/baseline-runs.jsonl.
+each run against docs/references/methodology.md § 1, and appends JSON rows to
+artifacts/perf-logs/baseline-runs.jsonl.
 
 Usage::
 
@@ -410,14 +410,14 @@ def _find_llama_server_binary() -> Path:
 def _next_session_log_path() -> Path:
     """Return a new, non-colliding llama-server session log path.
 
-    Logs are written to docs/perf-logs/_runtime/ (gitignored).  The
+    Logs are written to artifacts/perf-logs/_runtime/ (gitignored).  The
     function scans existing ``llama-server-session*.log`` files and
     picks the next integer suffix.
 
     Returns:
         Absolute path for the new session log file.
     """
-    runtime_dir = REPO_ROOT / "docs" / "perf-logs" / "_runtime"
+    runtime_dir = REPO_ROOT / "artifacts" / "perf-logs" / "_runtime"
     runtime_dir.mkdir(parents=True, exist_ok=True)
     existing = list(runtime_dir.glob("llama-server-session*.log"))
     n = len(existing) + 1
@@ -814,7 +814,7 @@ def _run_openclaw(
     )
     config_src = (REPO_ROOT / "configs" / "openclaw.json").resolve()
 
-    runtime_dir = REPO_ROOT / "docs" / "perf-logs" / "_runtime"
+    runtime_dir = REPO_ROOT / "artifacts" / "perf-logs" / "_runtime"
     runtime_dir.mkdir(parents=True, exist_ok=True)
     raw_response_path = (
         runtime_dir
@@ -1084,9 +1084,9 @@ def _perf_log_path() -> Path:
     """Return the path to the append-only JSONL perf log.
 
     Returns:
-        Absolute path to ``docs/perf-logs/baseline-runs.jsonl``.
+        Absolute path to ``artifacts/perf-logs/baseline-runs.jsonl``.
     """
-    log_dir = REPO_ROOT / "docs" / "perf-logs"
+    log_dir = REPO_ROOT / "artifacts" / "perf-logs"
     log_dir.mkdir(parents=True, exist_ok=True)
     return log_dir / "baseline-runs.jsonl"
 
@@ -1145,7 +1145,7 @@ def _run_once(
 
     Returns:
         A dict conforming to the per-run perf log schema from
-        ``docs/methodology.md`` § 4.  Warmup rows are marked
+        ``docs/references/methodology.md`` § 4.  Warmup rows are marked
         ``is_warmup: true`` and not scored.
     """
     label = f"[{task_id}] s{session} {'warmup' if is_warmup else f'r{run_n}'}"
@@ -1174,7 +1174,7 @@ def _run_once(
         response_data = {}
         exit_code = -1
         stderr_excerpt = "TIMEOUT"
-        runtime_dir = REPO_ROOT / "docs" / "perf-logs" / "_runtime"
+        runtime_dir = REPO_ROOT / "artifacts" / "perf-logs" / "_runtime"
         raw_response_path = (
             runtime_dir
             / f"openclaw-response-{task_id}-s{session}-r{run_n}.json"
@@ -1325,7 +1325,7 @@ def _parse_args() -> argparse.Namespace:
         description=(
             "Phase 1 baseline measurement harness. "
             "Runs openclaw against t1/t2/t3 and appends perf data to "
-            "docs/perf-logs/baseline-runs.jsonl."
+            "artifacts/perf-logs/baseline-runs.jsonl."
         )
     )
     parser.add_argument(

@@ -14,7 +14,7 @@
          iters except Iter-3, which gets two sessions for the Phase 2
          determinism check.)
       4. Aggregates with aggregate_baseline.py --iteration iter-1, writing
-         docs/perf-logs/iter-1-summary.md.
+         artifacts/perf-logs/iter-1-summary.md.
       5. Commits both baseline-runs.jsonl (updated) and iter-1-summary.md.
       6. Verifies both artifacts are in git ls-tree HEAD (CLAUDE.md
          Artifact Persistence rule).
@@ -144,7 +144,7 @@ Write-Host ""
 
 Write-Host "--- Step 3: Commit ---"
 
-git -C "$WorktreePath" add docs/perf-logs/baseline-runs.jsonl docs/perf-logs/iter-1-summary.md
+git -C "$WorktreePath" add artifacts/perf-logs/baseline-runs.jsonl artifacts/perf-logs/iter-1-summary.md
 if ($LASTEXITCODE -ne 0) {
     throw "git add failed with exit code $LASTEXITCODE."
 }
@@ -173,22 +173,22 @@ Write-Host ""
 
 Write-Host "--- Step 4: Artifact-persistence verification ---"
 
-$jsonlEntry = git -C "$WorktreePath" ls-tree HEAD -- docs/perf-logs/baseline-runs.jsonl
+$jsonlEntry = git -C "$WorktreePath" ls-tree HEAD -- artifacts/perf-logs/baseline-runs.jsonl
 if ($LASTEXITCODE -ne 0) {
     throw "git ls-tree (baseline-runs.jsonl) failed with exit code $LASTEXITCODE."
 }
 
-$summaryEntry = git -C "$WorktreePath" ls-tree HEAD -- docs/perf-logs/iter-1-summary.md
+$summaryEntry = git -C "$WorktreePath" ls-tree HEAD -- artifacts/perf-logs/iter-1-summary.md
 if ($LASTEXITCODE -ne 0) {
     throw "git ls-tree (iter-1-summary.md) failed with exit code $LASTEXITCODE."
 }
 
 $missingFiles = @()
 if ([string]::IsNullOrWhiteSpace($jsonlEntry)) {
-    $missingFiles += 'docs/perf-logs/baseline-runs.jsonl'
+    $missingFiles += 'artifacts/perf-logs/baseline-runs.jsonl'
 }
 if ([string]::IsNullOrWhiteSpace($summaryEntry)) {
-    $missingFiles += 'docs/perf-logs/iter-1-summary.md'
+    $missingFiles += 'artifacts/perf-logs/iter-1-summary.md'
 }
 
 if ($missingFiles.Count -gt 0) {

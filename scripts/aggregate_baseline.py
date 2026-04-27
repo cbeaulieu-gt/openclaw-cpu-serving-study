@@ -1,8 +1,8 @@
 """Aggregate baseline JSONL into a human-readable markdown summary.
 
-Reads ``docs/perf-logs/baseline-runs.jsonl``, drops warmup rows
+Reads ``artifacts/perf-logs/baseline-runs.jsonl``, drops warmup rows
 (``is_warmup: true``), and writes a markdown summary to
-``docs/perf-logs/baseline-summary.md``.
+``artifacts/perf-logs/baseline-summary.md``.
 
 Computations
 ------------
@@ -41,7 +41,7 @@ When ``--iteration iter-N`` is passed, the script switches to iter mode:
 - Computes per-task per-metric percent change:
   ``(iter_median - baseline_median) / baseline_median * 100``.
 - Computes per-task correctness pp deltas vs baseline.
-- Writes ``docs/perf-logs/iter-N-summary.md``.
+- Writes ``artifacts/perf-logs/iter-N-summary.md``.
 
 Usage
 -----
@@ -590,7 +590,7 @@ def build_summary(rows: list[Row], source_path: Path) -> str:
         "",
         f"**Generated:** {today}  ",
         f"**Source data:** `{source_path.name}`  ",
-        "**Methodology:** `docs/methodology.md`  ",
+        "**Methodology:** `docs/references/methodology.md`  ",
         "**Warmup rows excluded.** "
         "All stats are over measurement runs only (N=3 per task per session).",
         "",
@@ -971,10 +971,10 @@ def parse_args() -> argparse.Namespace:
     parser.add_argument(
         "--input",
         type=Path,
-        default=Path("docs/perf-logs/baseline-runs.jsonl"),
+        default=Path("artifacts/perf-logs/baseline-runs.jsonl"),
         help=(
             "Path to the baseline JSONL file "
-            "(default: docs/perf-logs/baseline-runs.jsonl)"
+            "(default: artifacts/perf-logs/baseline-runs.jsonl)"
         ),
     )
     parser.add_argument(
@@ -983,8 +983,8 @@ def parse_args() -> argparse.Namespace:
         default=None,
         help=(
             "Destination for the markdown summary. "
-            "Defaults to docs/perf-logs/baseline-summary.md in baseline "
-            "mode, or docs/perf-logs/iter-N-summary.md in iter mode."
+            "Defaults to artifacts/perf-logs/baseline-summary.md in baseline "
+            "mode, or artifacts/perf-logs/iter-N-summary.md in iter mode."
         ),
     )
     parser.add_argument(
@@ -1016,7 +1016,7 @@ def _resolve_output(args: argparse.Namespace) -> Path:
     """
     if args.output is not None:
         return args.output
-    perf_dir = Path("docs/perf-logs")
+    perf_dir = Path("artifacts/perf-logs")
     if args.iteration == "baseline":
         return perf_dir / "baseline-summary.md"
     # iter-N → iter-N-summary.md
