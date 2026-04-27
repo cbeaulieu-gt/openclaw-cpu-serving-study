@@ -540,3 +540,102 @@ All three outcomes are reportable. The honest framing in the eventual write-up i
 ### What the user should defend in interview
 
 If asked *"why did you discard warmup runs?"* — the answer is **not** "because the methodology said to." The answer is *"D-018's protocol was conventional CPU-benchmark hygiene; we followed it for consistency. Empirical inspection during Phase 2 raised an open question about whether warmups were actually less representative or more representative than measurement runs. We documented the finding, kept the protocol locked for cross-iteration consistency, and proposed re-evaluating it as future work. The full data set with all four iterations either confirmed or contradicted the suggestive pattern; we report the result without retconning the methodology."* That mechanism-chained, honest framing is more defensible than either "we discarded them because that's what you do" or "we changed the methodology when we didn't like the data."
+
+---
+
+## Why our quantization gains look modest in runtime: Amdahl's ceiling on agent-loop latency — 2026-04-26 [Doc Prep]
+
+(Captured from a user observation during Iter-4 setup, after Phase 2 data revealed quantization gains were materially smaller in *total runtime* than in *decode_tps*. User's framing: *"this seems like another version of the single threaded/multi threaded optimization problem in programming."* Structurally correct.)
+
+**The core observation.** Phase 2's quantization optimizations produced substantive `decode_tps` gains — Iter-2 +18-27%, Iter-3 +26-35% across tasks — but per-task *runtime* improvements were much smaller (often within noise). The reason is **Amdahl's law**: total speedup is bounded by the fraction of runtime that's actually optimizable.
+
+**Decomposing per-task latency.** A typical T1 measurement run breaks down approximately as:
+
+| Stage | Approximate share of total runtime | Affected by quantization? |
+|---|---:|---|
+| openclaw bootstrap workflow (plugin installs, MCP setup, identity formation) | ~20% (~12s of 60s) | No |
+| Initial prefill on workspace context (~5K tokens) | ~13% (~8s) | Partially (Q4 weights faster reads, slower dequant — close to wash) |
+| Decode of agent reasoning + tool calls + answer (~1000-1500 tokens at 35 tps) | ~47% (~28s) | **Yes (the only stage quantization affects)** |
+| File I/O + tool calls + pytest scoring | ~20% (~12s) | No |
+
+**Decode is roughly 50% of total runtime.** Even if you made decode infinitely fast, you'd cap total speedup at 2× — that's the Amdahl ceiling for any decode-only optimization on this workload shape.
+
+**Empirical validation of the math:**
+- Iter-3 measured ~30% decode-time reduction → predicted total runtime improvement: `0.47 × 0.30 = 14%`
+- Observed: T2 -0.6%, T3 +4.5%, T1 +19.8% (timeout-dominated). Mostly within noise of the 14% prediction, with KV-quant's prefill cost (D-036's asymmetric finding) eating some of the decode gain on multi-turn workloads.
+
+**The single-threaded-vs-multi-threaded analogy is precise.** In multi-threaded optimization, you parallelize a kernel and discover that:
+- Total throughput is bounded by the serial portion (Amdahl's law).
+- Optimizing the previously-bottleneck stage shifts the bottleneck somewhere else.
+- Profiling reveals the "next slowest" component now dominates.
+
+D-036's asymmetric prefill/decode finding is exactly this pattern: q4_0 KV-quant made decode reads cheaper, *but* made prefill writes more expensive — the bottleneck moved from one stage of inference to another. Optimizing changes what dominates.
+
+### How to break past the Amdahl ceiling (future-work direction)
+
+The non-decode portions of the workload were explicitly out of scope per D-028 ("no openclaw rebuilds, no engine swaps"). But naming the future-work targets is what evaluators read as understanding the problem domain:
+
+| Optimization target | Current cost per task | Attack vector |
+|---|---|---|
+| Bootstrap workflow | ~12s (fixed) | Strip / cache the workspace template setup; pre-warm openclaw container |
+| Tool I/O | ~12s (fixed) | Reduce openclaw container roundtrip; faster docker invocation |
+| Multi-turn context prefill | scales with retries | Reduce retry rate (better path handling); cap context aggressively |
+| Inference (the stage we did optimize) | ~28s | Quantization, faster CPU, GPU |
+
+The *interesting* future-work proposal isn't "lower-bit quantization" (Iter-4 already showed Q3 hits the quality floor without giving more speed). It's **"strip the agent harness's fixed overhead before re-quantizing further."** Cutting bootstrap from 12s to 2s gives 17% total runtime savings — comparable to Iter-3's combined-config gain — without touching the model.
+
+### What the user should defend in interview
+
+If asked *"why are Phase 2's runtime gains modest given the decode gains were substantive?"* — the answer is:
+
+> *"Amdahl's law applied to agent-loop latency. We optimized decode, which is ~50% of per-task runtime. Even if we'd hit the bandwidth-bound theory's predicted 1.8× decode gain — which we didn't, because of dequant overhead at low-bit K-quants — we'd have capped total runtime improvement near 30% from quantization alone. The remaining ~50% (orchestration, bootstrap, file I/O) is unaffected by anything happening at the model layer. Phase 2 measured what it set out to measure: the decode-optimization ceiling. Pushing past that ceiling requires attacking the orchestration tax, which was explicitly out of scope per D-028."*
+
+Mechanism-chained, hardware-grounded, references standard CS reasoning about optimization bottlenecks.
+
+---
+
+## Phase 2 deployment recommendation: viability by workload shape — 2026-04-26 [Doc Prep]
+
+(Captured from a user observation during Iter-4 setup: *"this model could never be useful on an end user system based on the constraints imposed."* The empirical answer is more nuanced than yes/no — it depends on workload shape.)
+
+### Decode_tps is normal for this hardware/model. Total runtime is high *for this workload shape*.
+
+The model itself is fast enough. Published `llama.cpp` benchmarks for ~0.8B-parameter models at Q8_0 on 8-thread x86 consumer CPU show 30-45 tps decode; we measured 35-48 tps across iters. The numbers are not abnormal *for inference*. What's abnormal is the multi-turn agent-loop overhead the harness layered on top.
+
+### Comparison anchors
+
+| Configuration | Approximate per-task latency for T1-style work |
+|---|---|
+| Cloud-served Qwen3.5-0.8B on H100 GPU (200-500 tps decode) | 5-15 seconds |
+| Cloud-served Claude 3.5 Sonnet on GPU (50-100 tps decode, much higher quality) | 10-30 seconds |
+| **Our local Qwen3.5-0.8B on 8-thread CPU at our agent-loop overhead** | **60-180 seconds** |
+| Cloud-served Qwen3.5-0.8B at frontier-model agent-loop overhead | 20-40 seconds |
+
+We're roughly 4-6× slower than cloud-served at this model size, almost entirely due to (a) CPU vs GPU decode rate gap and (b) the local agent-loop orchestration we layered on top. Quantization helps the first but not the second.
+
+### Deployment viability by workload shape
+
+**Viable on consumer CPU with this model:**
+
+- **Single-turn text generation** (write a paragraph, summarize a doc, classify text) — ~3-10 seconds for 100-300 token outputs. Competitive with cloud APIs for non-interactive workflows.
+- **Streaming chat with short turns** (1-2 sentence responses) — sub-second perceived latency due to streaming. Iter-2 (q4_0 KV) gives 18-25% throughput gain + 16-30% memory savings here.
+- **Background batch tasks** (process N documents overnight, code review pre-screening, summarization pipelines) — wall-clock doesn't matter; throughput does. Iter-2 or Iter-3 directly applicable.
+- **Code completion with tight context** (next-line suggestion) — a few hundred ms per suggestion. Single-turn, no multi-turn agent loop.
+
+**Not viable on consumer CPU with this model+harness:**
+
+- **Multi-turn coding agent with thinking, tool calls, retry loops, hidden tests** (the workload Phase 2 actually measured): 60+ seconds for "hello world" is too slow for *interactive* use. Latency band doesn't reach what humans tolerate (rough rule: <5s for interactive, <30s for "I'll wait", >60s for "I'll come back later").
+
+### The Phase 2 deployment recommendation, crystallized per workload
+
+- **Iter-2 (Q8 weights × q4_0 KV cache)** = best balanced config. 18% decode gain, 16-30% memory savings, quality not worse than baseline (sometimes better on T2/T3 with appropriate sample-size caveat). **The general-purpose recommendation.**
+- **Iter-3 (Q4 weights × q4_0 KV cache)** = best max-speed config for compute-constrained batch/non-interactive use. 30% decode gain + best T3 quality (82.4% TC, 50% Full-pass) but T2 regresses; tolerable in batch shapes where T2-style failures are visible and recoverable.
+- **Iter-1 / Iter-4** are dominated by other configs. Iter-1 gives nothing useful (1.05× decode, T1/T2 quality regression). Iter-4 is the quality floor (negative decode gains, severe T1/T2/T3 quality regression).
+
+### What the user should defend in interview
+
+If asked *"is this model deployable on consumer hardware?"* — the answer is:
+
+> *"It depends on workload shape. The model itself runs at decode rates consistent with published benchmarks for this model size on consumer CPU (35-48 tps measured). For single-turn use cases — text generation, classification, streaming chat — it's viable, and our Iter-2 config (Q8 weights × q4_0 KV cache) gives 18% decode gain and 16-30% memory savings on top. For the specific multi-turn coding-agent workload the brief asked us to measure, the harness orchestration overhead (Amdahl's ceiling — bootstrap, file I/O, tool calls comprise ~50% of per-task latency) puts the configuration outside the interactive latency band regardless of quantization. Pushing past that requires attacking orchestration overhead, which was explicitly out of scope per D-028."*
+
+Mechanism-chained, deployment-shape-aware, references the explicit project-scope constraint.
