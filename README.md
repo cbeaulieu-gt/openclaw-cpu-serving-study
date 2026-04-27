@@ -148,6 +148,24 @@ The wrapper performs pre-run cleanup (`submissions/`, `_runtime/openclaw-respons
 
 After completion, `docs/perf-logs/iter-2-summary.md` is generated with delta computations vs baseline rows from the same JSONL.
 
+## Phase 2 Iter-3: `scripts/make-iter-3.ps1`
+
+Wrapper for Phase 2 Iter-3 measurement (Q4_K_M weights x q4_0 KV cache, combined; interaction term test per D-028). Inherits `LLAMA_REASONING_BUDGET=4096` from baseline (D-033), overrides `LLAMA_MODEL_PATH` to the Q4_K_M GGUF (same as Iter-1), and sets `LLAMA_KV_CACHE_TYPE=q4_0` (same as Iter-2). Combining both knobs simultaneously measures whether their combined effect is super-additive (>1.26x), additive (~1.26x), or sub-additive (<1.26x) on decode_tps.
+
+Run from the worktree root:
+
+```powershell
+.\scripts\make-iter-3.ps1
+```
+
+**Two-session run with mandatory inspection pause.** Unlike Iter-1 and Iter-2 (single sessions), Iter-3 runs two sessions per D-028's Phase 2 determinism check. The script pauses between sessions with a `Read-Host` prompt so you can inspect session 1 rows in `docs\perf-logs\baseline-runs.jsonl` before committing to session 2. This pause is methodology-mandated and mirrors the same determinism-check pattern in `make-baseline.ps1`. The script is **not unattended**; you press Enter to continue.
+
+The wrapper performs pre-run cleanup (`submissions/`, `_runtime/openclaw-response-*.json`, `_runtime/llama-server-session*.log`) once before session 1 only — this addresses the same stale-state gap fixed during Iter-1 setup. `baseline-runs.jsonl` is never removed.
+
+Aggregation runs **once after both sessions complete** (not after each session). The `--iteration iter-3` aggregator mode reads all iter-3 rows across both sessions from the same JSONL and writes a single `docs/perf-logs/iter-3-summary.md` with per-task delta vs baseline.
+
+Expected duration: ~55-65 min total (session 1 ~25 min + inspection pause + session 2 ~25 min + aggregation + commit/verify).
+
 ## Output structure
 
 | Path | Status | Purpose |

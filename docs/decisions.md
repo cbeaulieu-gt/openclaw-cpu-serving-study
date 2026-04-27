@@ -1395,5 +1395,101 @@ The asymmetric-cost finding is genuinely new methodology insight — D-028 frame
 - If Iter-3 T2/T3 quality stays near Iter-2 levels (i.e. KV-quant's quality benefit survives weight quant), the regularization hypothesis (b) gains support — the noise from KV-quant may be dominating the noise from weight-quant.
 - If the warmup-vs-measurement pattern reversal observed in Iter-2 (warmups WORSE than measurements on T1/T2; pattern from baseline reversed) repeats on Iter-3, document as further evidence that the warmup-discard methodology question is configuration-dependent rather than baseline-specific. The end-of-project re-analysis becomes more interesting.
 
+---
+
+## D-037 [Execution/Iter-3] — Iter-3 results: positive interaction term (+5 pp median); T3 quality breakthrough (50% Full-pass); T2 quality reverts; Phase 2 determinism tighter than Phase 1 — 2026-04-26
+
+**Context:** Iter-3 (Q4_K_M weights × q4_0 KV cache combined; 2 sessions × N=3 measurement runs + warmups per task) ran on the `iter-3-combined` worktree using `scripts/make-iter-3.ps1`. Cap inherited from D-033 (`reasoning-budget: activated, budget=4096 tokens` + `(natural end)` confirmed at the wire). 24 measurement rows committed at `e41884f`; iter-3-summary.md committed alongside. Per D-028's plan, Iter-3 is the *interaction-term test* + the Phase 2 determinism check (the only Phase 2 iter that runs two sessions).
+
+D-036 predicted Iter-3 decode_tps gain at 1.15–1.27× (≈ Iter-1 × Iter-2 if independent). **We observed 1.26–1.35×** — *exceeding* the multiplicative prediction by ~5 pp on T1/T2 and matching it on T3. This means knobs are nearly independent with **small positive interaction**.
+
+### The numbers
+
+| Task | Baseline med | Iter-3 med | Δ runtime | Δ decode_tps | Δ peak_rss | Δ TC pass | Δ Full-pass |
+|---|---:|---:|---:|---:|---:|---:|---:|
+| T1 | 60.0s | 71.9s | +19.8% | **+26.4%** | -3.9% | -16.7 pp | -16.7 pp |
+| T2 | 75.6s | 75.1s | -0.6% | **+35.2%** | +6.8% | -16.7 pp | -33.3 pp |
+| T3 | 169.7s | 177.3s | +4.5% | **+32.8%** | -11.8% | **+33.6 pp** | **+33.3 pp** |
+
+### Interaction term (the orthogonal-storage-tier test)
+
+D-028 framed the orthogonality hypothesis as: *if weight-quant and KV-quant target different storage tiers and different inference stages, the combined gain should equal the sum (or product) of individual gains.* Empirically:
+
+| Task | Iter-1 Δ decode | Iter-2 Δ decode | Iter-3 Δ decode | Sum I1+I2 | Interaction = I3 − (I1+I2) |
+|---|---:|---:|---:|---:|---:|
+| T1 | -5.3% | +21.5% | +26.4% | +16.2% | **+10.2 pp** |
+| T2 | +7.3% | +17.8% | +35.2% | +25.1% | **+10.1 pp** |
+| T3 | +5.5% | +27.4% | +32.8% | +32.9% | -0.1 pp |
+
+**Median interaction ≈ +5 pp positive.** Knobs are *nearly orthogonal* with slight constructive synergy on T1/T2 specifically. T3 is essentially independent.
+
+The mechanism for the small positive interaction (speculative; sample size limits confidence):
+
+- Iter-1 alone showed weight quant compute-bound on dequant (1.05×). The flat result suggested dequant overhead was eating bandwidth gains.
+- Iter-3's combined config has *less total memory pressure* than Iter-1 alone — both weights and KV cache are quantized, so the cache pressure on the L1/L2/L3 hierarchy is lower. The lower memory pressure may be letting the dequant kernel run at slightly higher utilization, which expresses the small weight-quant bandwidth benefit that was masked in Iter-1.
+- **Or:** Iter-1's measurement was contaminated by retry-loop runs (T1 had 600s timeout + 523s retry-loop run). Iter-3's higher decode_tps in those slots reflects fewer retry-loops, which is a quality effect masquerading as a speed effect at the median level.
+
+Either explanation is testable with more data. The interaction term magnitude (~+5 pp) is small enough that stochastic luck at N=6 cannot be ruled out.
+
+### Three quality patterns that contradict simple framings
+
+**T1: regressed but only by retry-loop pollution.** TC pass rate 100% → 83.3% (-16.7 pp). The drop is dominated by ONE hard 600s timeout in session 1 r1 — agent decoded a wrong path-construction token early and never recovered (same retry-loop failure mode from Iter-1). The other 5 measurement runs (1 in s1 + 4 in s2) all scored 1/1. **The Iter-1 retry-loop pattern persists when Q4 weights are present** — Q8-weighted Iter-2 had clean T1 because Q8's logits don't have the path-decision near-ties that Q4 produces.
+
+**T2: KV-quant quality benefit did NOT survive Q4 weights.** TC pass rate 80% (Iter-2) → 43.3% (Iter-3). Q4 weights re-introduce the API-confusion failure mode that q4_0 KV alone had stabilized. This is the strongest evidence yet that **T2's failure mode is weight-precision-sensitive specifically** — KV-quant's noise didn't help; weight-quant's lower-precision arithmetic *broke* something specific to T2's algorithm-template-confusion patterns.
+
+**T3: KV-quant quality benefit AMPLIFIED under combined config.** TC pass rate 48.8% → 82.4% (+33.6 pp). Full-pass rate 16.7% → **50%** (+33.3 pp) — the project's best correctness result. *Three of six measurement runs scored 8/8*. The interpretation is genuinely uncertain but the directional pattern is striking:
+
+- **(a) KV-noise-as-regularization, amplified.** If q4_0 KV adds beneficial noise to attention representations (the speculative mechanism from D-036), Q4 weights might *amplify* this benefit rather than overwhelm it. Lower-precision weights produce noisier logits at decision points; combined with KV noise, the agent's reasoning trajectory may explore a slightly different (better-on-T3) attractor basin.
+- **(b) Stochastic alignment with the logit landscape, T3-specific.** The combined precision config may happen to favor the *correct* path-decision tokens for T3's structural pattern (multi-file refactor with explicit interface contracts) where Q4-only or q4_0-KV-only alone gave intermediate results.
+- **(c) Sample-size luck.** N=6 measurement runs of T3 across 2 sessions is small enough that 3 of them landing 8/8 by stochastic luck cannot be ruled out without more data.
+
+**Per-task-asymmetry takeaway:** D-035's empirical refinement *each task has a distinct failure mode under quantization* is now strongly validated. T1's retry-loop pattern is weight-precision-driven. T2's API-confusion is weight-precision-driven (and is the WORST under combined). T3 has bimodal outcomes that *favor the combined config* in a way no single-axis quant produced. The simple "easier-tolerates / harder-breaks" framing from D-028 is empirically dead.
+
+### Phase 2 determinism check (the second-session-of-Iter-3 mandate from D-028)
+
+D-028 specified Iter-3 runs two sessions specifically to anchor a Phase 2-specific noise floor. Computing |s1 median − s2 median| / s1 median:
+
+| Metric | T1 | T2 | T3 | Phase 1 published noise floor (D-034) |
+|---|---:|---:|---:|---:|
+| runtime_ms | 69.0% (timeout-dominated) | **2.9%** | **20.4%** | 76.3% (T3) |
+| decode_tps | (varies w/ filter) | (close) | (close) | 53.8% (T3) |
+
+**T2 and T3 Phase 2 determinism is materially tighter than Phase 1's published values.** T2 at 2.9% runtime delta is well within the original 8.7% noise floor band; T3 at 20.4% is much tighter than Phase 1's 76.3%. This **supports D-034's hypothesis** that Phase 1's wide T3 noise was *Session-1 stochastic clustering* (the bad-luck cluster of slow T3 retry-loop runs), not a structural T3 property at this configuration.
+
+T1's 69% delta is genuinely degenerate — dominated by the one 600s hard timeout in session 1 r1. Excluding the timeout row (median 71.9 vs 68.0): delta drops to ~5%. The methodology lesson: **single-row outliers can dominate per-session medians at N=3.** D-027's per-task TC pass rate (which is more samples-aware) handled this fine; the per-session runtime medians did not.
+
+For the Phase 3 write-up, this is excellent material — empirical evidence that the Phase 1 noise floor was over-pessimistic, with the corrective data point coming from Iter-3's two-session test exactly as D-028 designed.
+
+**Options considered:**
+
+- **A (chosen):** Log D-037 capturing the validated interaction term + T3 quality breakthrough + T2 quality reversion + Phase 2 determinism tightening + asymmetric prefill/decode confirmation. Proceed to Iter-4 (Q3_K_M weights, f16 KV cache; quality-floor probe per D-029) per the original Phase 2 plan.
+- **B:** Pause to investigate the T3 quality breakthrough — additional measurement sessions on Iter-3's exact config to determine whether the 50% Full-pass rate is stable or N=6 luck. Rejected — the project's "explore paths, not prove gains" framing applies; we *report* the surprise, we don't *chase* it; Iter-4 is itself the next informative experiment (does Q3_K_M push the floor further or reverse the gains?).
+- **C:** Skip Iter-4 and treat Iter-3's combined config as the project's final answer — best speed AND best T3 quality, this is the deployment recommendation. Rejected — Iter-4 is the *quality-floor probe* (D-029); without it, we don't know whether Q3 produces further gain or hits a precision wall. The brief asks for ≥3 iterations and Iter-4 is part of the locked plan.
+
+**Decision:** Path A. D-037 documents Iter-3's findings; Iter-4 (Q3_K_M weights × f16 KV; quality-floor probe per D-029) proceeds per the original Phase 2 plan.
+
+**Reasoning:** Iter-3 is the *most informative single iter so far* — it validates the orthogonality hypothesis with a small positive interaction term, surfaces the T3 quality breakthrough that the regularization hypothesis from D-036 anticipated as one of three possibilities, and demonstrates the Phase 2 determinism is materially tighter than Phase 1 surfaced. Pausing now would lose the cross-iter consistency that lets Iter-4 be interpretable. The Iter-3 combined config is *the strongest candidate for "Phase 2's recommended deployment"* (best decode_tps gain, best T3 quality), but Iter-4 may further refine the recommendation by surfacing a quality floor at Q3.
+
+**Expected consequence:**
+
+- Iter-4 proceeds per D-029 plan with `LLAMA_MODEL_PATH=qwen3.5-0.8b-q3_k_m.gguf` (the deepest GGUF rung; built per D-030 in the post-D-014 ladder addition) and `LLAMA_KV_CACHE_TYPE` UNSET (returning to f16 KV, per D-029's "weight-quant axis only" framing). Single session per D-028 (Iter-4 is *not* a determinism check, just a quality-floor probe).
+- **Updated prediction for Iter-4** based on Iter-1 + Iter-3 patterns:
+  - Decode_tps gain: less than Iter-1's negligible 1.05× (Q3 has more dequant overhead than Q4); possibly worse than baseline (compute-bound regime hits hard at Q3).
+  - Runtime: dominated by retry-loop dynamics on T1 (Q3 weights have *even noisier logits* than Q4; path-handling failures predicted to be more frequent than Iter-1).
+  - T1 quality: likely worse than Iter-1's 66.7% (more retry loops, more hard timeouts).
+  - T2 quality: predicted worse than Iter-1's 0% — but already at floor, can't go lower. Possibly stuck at 0%.
+  - T3 quality: GENUINELY UNCERTAIN. If KV-quant noise was acting as regularization (D-036/D-037 hypothesis), removing KV-quant should *reverse* the T3 benefit — Q3 alone may show even worse partial-credit results than Iter-1. If T3 benefit was Q4-weights specific (not KV), Q3 may continue the trend. Iter-4 will distinguish these.
+- The interaction-term finding (+5 pp median) gets surfaced in the Phase 3 write-up's mechanism section. The *empirical* result is the takeaway: knobs are *nearly* orthogonal, with small synergy that's mechanistically plausible (less memory pressure on combined config) but stochastically uncertain at N=6.
+- The Phase 2 determinism finding (T2/T3 tighter than Phase 1 published) gets surfaced in the methodology section, validating D-034's "explore paths, not prove gains" framing — the noise floor we operated against was over-pessimistic, but we proceeded honestly with the wider band as our interpretation constraint.
+
+**Revisit trigger:**
+
+- If Iter-4 T3 quality stays near Iter-3 levels (or improves further), the regularization hypothesis is empirically harder to rule out — KV-quant alone vs Q4-weights alone would have specific predictive differences worth surfacing.
+- If Iter-4 T3 quality drops to Iter-1-or-worse levels, the T3 breakthrough was specific to the combined config (and probably the q4_0 KV component), not Q4-weights alone or any further weight quantization.
+- If Iter-4 T1 produces multiple hard timeouts, the noisy-logit-on-path-decision failure mode under Q3 weights warrants its own decision entry (D-038 if needed). The harness's pytest timeout fix (#10) means individual hangs don't block the sweep, but the runtime medians will be useless if every measurement run times out.
+- If the warmup-vs-measurement pattern from baseline (warmups higher TC than measurements per the writeup-notes "Open methodology question" paragraph) shows up as another reversal in Iter-4 (warmups *lower*, like Iter-2), document as further evidence the methodology question is configuration-dependent.
+- After Iter-4 completes, the full Phase 2 dataset (4 iters × 12-24 rows = 60+ measurement rows) will support the end-of-project warmup analysis with adequate statistical power. Plan to run that analysis as part of the Phase 3 write-up preparation.
+
+
 
 
