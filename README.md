@@ -242,7 +242,7 @@ Any non-default env var values used during a measurement run **must be documente
 
 ## GGUF artifact location
 
-Quantized GGUFs live **outside the repo** at `I:\ai\open-claw-agent-models\` (Windows) by convention. The build script defaults to this path via the `-OutputDir` parameter.
+Quantized GGUF **binaries** live **outside the repo** at `I:\ai\open-claw-agent-models\` (Windows) by convention. The build script defaults to this path via the `-OutputDir` parameter. The accompanying **SHA-256 manifest** is the exception: it is written *inside* the repo at `docs/sha256-manifest.txt` so the binaries' identity is anchored in git history even though the binaries themselves are too large to commit.
 
 **Why outside the repo:** During Phase 1, the ladder was built inside `.worktrees/phase-1-baseline/` (via the old `OutputRoot` default). When that worktree was removed after the Phase 1 PR merged, the GGUFs were lost with it. Decoupling the final GGUF location from the git branch lifecycle prevents this from recurring (D-029 process learning).
 
@@ -254,8 +254,10 @@ Quantized GGUFs live **outside the repo** at `I:\ai\open-claw-agent-models\` (Wi
 # Example: non-default GGUF location on another machine
 .\scripts\build-gguf-ladder.ps1 -OutputDir D:\models\open-claw-agent
 $env:LLAMA_SERVER_BINARY = "C:\tools\llama.cpp\b8922\llama-server.exe"
-# Then run baseline.py — it will prompt llama-server with the GGUF path
-# set in configs/openclaw-iter-N.json
+# Then run baseline.py via the per-iter wrapper for the iteration you want
+# to reproduce: scripts/make-iter-{1,2,3,4}.ps1. Each wrapper sets
+# LLAMA_MODEL_PATH (and, for iters 2/3, LLAMA_KV_CACHE_TYPE) before invoking
+# baseline.py, which then reads configs/openclaw.json.
 ```
 
 For deeper context on the D-014 self-build rationale and Phase 1 ladder outcome, see `docs/writeup-notes.md` § "D-014 ladder over-build — process learning".

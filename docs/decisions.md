@@ -1586,7 +1586,23 @@ The deployment recommendation crystallized cleanly:
 - The deployment-shape + Amdahl's-law observations from the session's late-stage discussion are queued for capture in writeup-notes (planned in this same commit chain). Treat their absence from this entry as a forward reference; if those paragraphs don't land before Phase 3 write-up begins, they're a methodology gap.
 - If the final Phase 3 write-up surfaces additional findings (e.g. cross-iter pattern analysis revealing something the per-iter summaries missed), log them as `D-NNN` entries with `[Doc Prep]` phase tag. The decision log stays append-only through write-up production.
 
+---
 
+## D-039 [Doc Prep] — Spec-drift fix: phantom `configs/openclaw-iter-N.json` references purged before PR #16 merge — 2026-04-27
 
+**Context:** During the pre-merge artifact-persistence audit on PR #16 (Phase 3 write-up), three locations were found to reference `configs/openclaw-iter-{1,2,3,4}.json` files that have never existed in any commit on any branch. Verified at `git ls-tree HEAD -- configs/openclaw-iter-1.json` (and 2/3/4) returns empty, and `git log --all -- configs/openclaw-iter-N.json` returns 0 commits per file. The references appear in CLAUDE.md line 207 (named-deliverables list, written during Phase 1 setup), README.md line 258 (a code-comment in the GGUF rebuild example), and the body of PR #16 itself (supporting-artifacts list). Tracked as issue #18.
+
+**Options considered:**
+- **A (chosen):** Patch CLAUDE.md and README.md to describe the realized per-iter mechanism (`scripts/make-iter-{1,2,3,4}.ps1` + the env-var pattern they set), append this D-039 entry, then edit PR #16's body and merge.
+- **B:** Merge PR #16 as-is and clean up CLAUDE.md/README.md in a follow-up issue. Rejected because it ships a writeup PR whose own metadata violates the artifact-persistence rule the same PR is supposed to demonstrate.
+- **C:** Build `configs/openclaw-iter-{1,2,3,4}.json` retroactively to match the planned design, regenerate measurement runs against them. Rejected as gold-plating: the Phase 2 iter wrappers already encode the differentiation correctly via env vars, the existing measurements are valid, and rebuilding configs that no measurement was actually run against would be more dishonest than fixing the docs.
+
+**Decision:** Patch the three reference sites to describe the realized architecture (PS1 wrappers + env vars feeding shared `configs/openclaw.json`), append this entry, and merge PR #16 with the corrected body.
+
+**Reasoning:** The realized architecture satisfies the brief's "configs/scripts per iteration" deliverable — the PS1 wrappers ARE the per-iter "config" files in the meaningful sense (they control the per-iter inference parameters reproducibly and are committed in `git ls-tree main`). The JSON-per-iter design in CLAUDE.md was a planning artifact from Phase 1 setup that never got built; the smaller intervention is to align the documentation with what was actually shipped. Option B is rejected because it ships methodology dishonesty in a writeup PR, which is the worst possible vehicle for it. Option C is over-engineering per the anti-over-engineering guardrails — building artifacts that aren't load-bearing for any decision and that no measurement was run against.
+
+**Expected consequence:** PR #16 merges with accurate metadata. CLAUDE.md's named-deliverables list reflects what's actually in `git ls-tree main`. The Phase 3 write-up `.md` / `.docx` deliverables themselves do not change (they never referenced the phantom files). Issue #18 closes alongside #15 when PR #16 squash-merges.
+
+**Revisit trigger:** If a future Phase (e.g. an extended Phase 2 with more iterations) adopts the JSON-per-iter design, log a new decision pointing back to D-039 and rewrite the references again. If post-merge audit reveals additional phantom references the audit missed, log them and patch immediately.
 
 

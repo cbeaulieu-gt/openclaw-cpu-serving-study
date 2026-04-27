@@ -17,9 +17,13 @@
       OutputRoot  - ephemeral build artifacts (llama.cpp source clone,
                     Python venv, downloaded safetensors, F16 intermediate).
                     Lives inside the worktree by default (.models/); gitignored.
-      OutputDir   - final deliverable GGUFs + SHA256 manifest. Lives OUTSIDE
-                    the repo by default so the artifact lifecycle is decoupled
-                    from git branch lifecycle (D-029 process learning).
+      OutputDir   - final deliverable GGUF binaries. Lives OUTSIDE the repo
+                    by default so the (large, regenerable) binary lifecycle is
+                    decoupled from git branch lifecycle (D-029 process learning).
+      Manifest    - the SHA256 manifest covering OutputDir's GGUFs is written
+                    INTO the repo at docs/sha256-manifest.txt. This anchors the
+                    binaries' identity in git history without committing the
+                    binaries themselves; reproducers verify their rebuild matches.
 
 .PARAMETER OutputRoot
     Root directory for ephemeral build artifacts: cloned llama.cpp source,
@@ -29,10 +33,11 @@
     expected to be in .gitignore).
 
 .PARAMETER OutputDir
-    Destination directory for the final quantized GGUFs and SHA256 manifest.
-    Written outside the repo by default so that removing a git worktree
-    does not destroy the built artifacts (D-029 process learning from
-    Phase 1, where the ladder was lost when the worktree was removed).
+    Destination directory for the final quantized GGUF binaries. Written
+    outside the repo by default so that removing a git worktree does not
+    destroy the built artifacts (D-029 process learning from Phase 1, where
+    the ladder was lost when the worktree was removed). The SHA256 manifest
+    is NOT written here - it goes into the repo at docs/sha256-manifest.txt.
     Will be created if it does not exist.
     Default: I:\ai\open-claw-agent-models
 
@@ -105,7 +110,11 @@ $SourceWeightsDir  = Join-Path $OutputRoot 'qwen3.5-0.8b-source'
 $F16File           = Join-Path $OutputRoot 'qwen3.5-0.8b-f16.gguf'
 
 # Derived paths under OutputDir (deliverables - survive worktree removal)
-$Manifest          = Join-Path $OutputDir 'sha256-manifest.txt'
+# Manifest is the EXCEPTION: small text file, anchors binary identity in git
+# history. Written into the repo at docs/sha256-manifest.txt so that
+# `git ls-tree main -- docs/sha256-manifest.txt` returns a blob.
+$RepoRoot          = [System.IO.Path]::GetFullPath((Join-Path $PSScriptRoot '..'))
+$Manifest          = Join-Path $RepoRoot 'docs\sha256-manifest.txt'
 
 Write-Host "OutputRoot (build artifacts): $OutputRoot"
 Write-Host "OutputDir  (final GGUFs):     $OutputDir"

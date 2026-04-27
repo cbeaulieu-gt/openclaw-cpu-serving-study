@@ -204,7 +204,8 @@ These are the named deliverables. Each must be in `git ls-tree main` before any 
 - `docs/perf-logs/baseline-summary.md` — Phase 1 aggregated summary
 - `docs/perf-logs/iter-N-summary.md` — Phase 2 per-iter aggregated summaries (one per iter)
 - `docs/decisions.md`, `docs/methodology.md`, `docs/references.md`, `docs/writeup-notes.md`, `docs/interview-prep.md` — decision and methodology documents
-- `configs/openclaw.json`, `configs/openclaw-iter-N.json` — per-iter agent configs
+- `configs/openclaw.json` — shared agent config (single file, not per-iter); per-iter differentiation is encoded in `scripts/make-iter-{1,2,3,4}.ps1` via env vars (`LLAMA_MODEL_PATH`, `LLAMA_KV_CACHE_TYPE`, `LLAMA_REASONING_BUDGET`). See D-039 for the spec-drift correction history.
+- `scripts/make-iter-{1,2,3,4}.ps1` — per-iter wrapper scripts (these ARE the realized per-iter "configs")
 - `configs/workspace-template/*.md` — canonical workspace files
 - `scripts/baseline.py`, `scripts/aggregate_baseline.py`, `scripts/build-gguf-ladder.ps1` — measurement harness, aggregator, ladder builder
 - `tasks/t1.txt`, `tasks/t2.txt`, `tasks/t3.txt` — frozen task prompts
@@ -214,7 +215,7 @@ These are the named deliverables. Each must be in `git ls-tree main` before any 
 - `requirements.txt` — pinned Python dependencies for the harness, aggregator, and tests (D-032). Most reproducibility-critical pin: `ruff` (rule changes between minor versions shift the rubric's lint-pillar score).
 - `.gitignore` — must NOT exclude any of the above
 
-GGUF binaries (`*.gguf`) at `I:/ai/open-claw-agent-models/` are the **single explicit exception** — they're large binaries, regenerable from `scripts/build-gguf-ladder.ps1` + the SHA-256 manifest, and live outside the repo by design (D-029, D-030). The manifest itself (`I:/ai/open-claw-agent-models/sha256-manifest.txt`) is also outside the repo but the build script's `$Quants` array (which determines the manifest's contents) is in `git ls-tree`. That chain of derivability is what makes the binaries safe to exclude.
+GGUF binaries (`*.gguf`) at `I:/ai/open-claw-agent-models/` are the **single explicit exception** — they're large binaries, regenerable from `scripts/build-gguf-ladder.ps1` + the SHA-256 manifest, and live outside the repo by design (D-029, D-030). The manifest itself is committed at `docs/sha256-manifest.txt` so the binaries' identity is anchored in git history; combined with the build script's `$Quants` array (also in `git ls-tree`), this chain of derivability is what makes the binaries safe to exclude.
 
 ### How pushback happens
 
