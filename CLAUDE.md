@@ -1,8 +1,8 @@
-# open-claw-agent — Project Instructions
+# openclaw-cpu-serving-study — Project Instructions
 
-This project is a take-home assignment for a Senior AI Software Engineer role at Intel. The task is to set up the open-claw coding agent locally with a small language model (nominally "Qwen 3.5 0.8B"), establish a baseline, and iteratively improve serving speed over at least 3 optimization iterations. See `docs/Take_home_assignment_Intel.pdf` for the full brief.
+This is a self-directed engineering study: set up the open-claw coding agent locally with a small language model (nominally "Qwen 3.5 0.8B"), establish a baseline, and iteratively improve serving speed over at least 3 optimization iterations.
 
-**The evaluators are explicitly grading decision-making, not just the final speedup.** The final write-up must explain *why* each change was made, including negative results. Everything in this file exists to make that write-up defensible.
+**The value is in the decision-making, not just the final speedup.** The write-up must explain *why* each change was made, including negative results. Everything in this file exists to make that write-up defensible.
 
 ---
 

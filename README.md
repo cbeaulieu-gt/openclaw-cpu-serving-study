@@ -1,6 +1,6 @@
-# open-claw-agent — Intel take-home assignment
+# openclaw-cpu-serving-study
 
-A reproducibility-first take-home for the Senior AI Software Engineer role at Intel. The task: get the [`openclaw`](https://github.com/openclaw/openclaw) coding agent running locally with [`Qwen3.5-0.8B`](https://huggingface.co/Qwen/Qwen3.5-0.8B) on consumer-class CPU hardware, establish a baseline measurement, then iteratively improve serving speed across at least three Phase 2 optimization iterations. The deliverable's value is in the **decision-making**, not the speedup number — see `docs/references/decisions.md` for the full rationale trace.
+A reproducibility-first study of running the [`openclaw`](https://github.com/openclaw/openclaw) coding agent locally with [`Qwen3.5-0.8B`](https://huggingface.co/Qwen/Qwen3.5-0.8B) on consumer-class CPU hardware. The project establishes a baseline measurement, then iteratively improves serving speed across four Phase 2 optimization iterations. The deliverable's value is in the **decision-making**, not the speedup number — see `docs/references/decisions.md` for the full rationale trace.
 
 ## Prerequisites
 
@@ -236,8 +236,6 @@ Any non-default env var values used during a measurement run **must be documente
 | `docs/references/decisions.md` | Full append-only decision log (D-001 onward); parser-friendly schema, drives the Phase 3 write-up |
 | `docs/references/methodology.md` | Canonical rubric + measurement methodology spec (the contract D-018 references) |
 | `docs/references/references.md` | External-source citations (R-001 onward); URLs + verbatim quotes for load-bearing claims |
-| `docs/Take_home_assignment_Intel.pdf` | Original brief (the authoritative spec) |
-| `docs/Take_home_assignment_Intel.txt` | Plain-text extraction of the brief (note: drops PDF hyperlink annotations) |
 
 ## GGUF artifact location
 

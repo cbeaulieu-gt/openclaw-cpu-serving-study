@@ -14,17 +14,17 @@ This file is the append-only record of external sources cited in project decisio
 - **Relevant quote:** <verbatim, required for mutable sources with load-bearing findings>
 -->
 
-## R-001 — Intel take-home assignment PDF (authoritative source)
+## R-001 — Original problem framing (not included in this public repo)
 
-- **URL:** `docs/Take_home_assignment_Intel.pdf` (repo-local; Intel-supplied, not public)
-- **Retrieved:** 2026-04-23 (file mtime)
-- **Type:** PDF
-- **Key finding:** The assignment brief. Text body uses placeholder URLs (`<open-claw-repo>`, `<open-claw-image>`), but page 1 contains embedded hyperlink annotations that point to the actual targets: `https://github.com/openclaw/openclaw` (on the text "open-claw") and `https://huggingface.co/Qwen/Qwen3.5-0.8B` (on "Qwen 3.5 0.8B"). These link annotations are dropped by default `pdftotext` extraction and must be read via a PDF library that exposes `/Annots` → `/Link` → `/A` → `/URI` (e.g. `pypdf`).
-- **Relevant quote:** Brief body: *"You are given an open-source coding agent (open-claw) and a small language model (Qwen 3.5 0.8B). Your goal is to get the agent running locally, establish a performance baseline, and then iteratively improve serving speed."*
+- **URL:** n/a — the original problem-framing document was a private, repo-local file and has been removed from this public copy of the project
+- **Retrieved:** 2026-04-23 (file mtime, prior to removal)
+- **Type:** PDF (no longer present)
+- **Key finding:** The removed document specified two concrete artifacts to work with — a named open-source coding-agent project and a named small language model — and asked for a working local setup, a baseline measurement, and a series of speed-focused optimization passes on top of it. Its visible text used placeholder URLs (`<open-claw-repo>`, `<open-claw-image>`) rather than real links, but page 1 carried embedded PDF hyperlink annotations that resolved to the actual targets: `https://github.com/openclaw/openclaw` (anchored on the text "open-claw") and `https://huggingface.co/Qwen/Qwen3.5-0.8B` (anchored on "Qwen 3.5 0.8B"). Default `pdftotext` extraction drops these annotations; recovering them requires a PDF library that exposes `/Annots` → `/Link` → `/A` → `/URI` (e.g. `pypdf`).
+- **Relevant quote:** Not reproduced — the source document was confidential and has been removed from this public repository. (See the paraphrased Key finding above for its substance.)
 
 ---
 
-## R-002 — openclaw/openclaw GitHub repository (Intel's linked target)
+## R-002 — openclaw/openclaw GitHub repository (the project's target)
 
 - **URL:** https://github.com/openclaw/openclaw
 - **Retrieved:** 2026-04-24
@@ -34,12 +34,12 @@ This file is the append-only record of external sources cited in project decisio
 
 ---
 
-## R-003 — Qwen/Qwen3.5-0.8B HuggingFace model card (Intel's linked target)
+## R-003 — Qwen/Qwen3.5-0.8B HuggingFace model card (the project's target model)
 
 - **URL:** https://huggingface.co/Qwen/Qwen3.5-0.8B
 - **Retrieved:** 2026-04-24
 - **Type:** HuggingFace
-- **Key finding:** Model exists and is Intel's linked target (via PDF hyperlink, see R-001). 800M parameters, Apache 2.0 license, post-trained Instruct variant, hybrid Gated DeltaNet + sparse MoE architecture (24 layers, hidden-dim 1024). **Multimodal** — includes a vision encoder not needed for a coding-agent workload (potential optimization target: text-only quantizations to strip vision weights). Native 262k context length. Released **February 2026** — after my training-data cutoff, which is why an earlier claim that the model "did not exist" was wrong. 95+ community quantizations available via llama.cpp / LM Studio / Ollama / Jan.
+- **Key finding:** Model exists and is the target identified via hyperlink in the original problem framing (see R-001). 800M parameters, Apache 2.0 license, post-trained Instruct variant, hybrid Gated DeltaNet + sparse MoE architecture (24 layers, hidden-dim 1024). **Multimodal** — includes a vision encoder not needed for a coding-agent workload (potential optimization target: text-only quantizations to strip vision weights). Native 262k context length. Released **February 2026** — after my training-data cutoff, which is why an earlier claim that the model "did not exist" was wrong. 95+ community quantizations available via llama.cpp / LM Studio / Ollama / Jan.
 - **Relevant quote:** Model card: hybrid architecture *"6 × [3 × (Gated DeltaNet → FFN) → 1 × (Gated Attention → FFN)]"*. Non-thinking mode default; thinking mode available via `enable_thinking: True`.
 
 ---
@@ -49,7 +49,7 @@ This file is the append-only record of external sources cited in project decisio
 - **URL:** https://pypi.org/pypi/openclaw/json (raw metadata)
 - **Retrieved:** 2026-04-24
 - **Type:** PyPI
-- **Key finding:** A real Python agent-orchestration framework published at PyPI v2026.3.20 by maintainer `markolofsen`. Source repo is `github.com/commandoperator/cmdop-sdk` (**not** `openclaw/openclaw`). Depends on the `cmdop` package (`requires_dist: ['cmdop', 'pydantic>=2.0']`). Project description positions it against LangChain/CrewAI/AutoGen/Semantic Kernel as an agent-framework competitor. **This is a different project that shares the "openclaw" name with Intel's linked target (R-002)** — different GitHub org, different website (cmdop.com vs. openclaw.ai), different product category (server-ops agent framework vs. personal messaging assistant). Initially mischaracterized as a "CMDOP plugin" — correction: it is its own branded product that happens to share infrastructure with CMDOP. Discarded as Intel's target on the strength of R-001's PDF hyperlink pointing to `openclaw/openclaw`.
+- **Key finding:** A real Python agent-orchestration framework published at PyPI v2026.3.20 by maintainer `markolofsen`. Source repo is `github.com/commandoperator/cmdop-sdk` (**not** `openclaw/openclaw`). Depends on the `cmdop` package (`requires_dist: ['cmdop', 'pydantic>=2.0']`). Project description positions it against LangChain/CrewAI/AutoGen/Semantic Kernel as an agent-framework competitor. **This is a different project that shares the "openclaw" name with the project's linked target (R-002)** — different GitHub org, different website (cmdop.com vs. openclaw.ai), different product category (server-ops agent framework vs. personal messaging assistant). Initially mischaracterized as a "CMDOP plugin" — correction: it is its own branded product that happens to share infrastructure with CMDOP. Discarded as the project's target on the strength of R-001's hyperlink evidence pointing to `openclaw/openclaw`.
 - **Relevant quote:** PyPI summary: *"OpenClaw — open-source agent orchestration plugin for CMDOP"*. Description: *"OpenClaw delivers an extensible automation framework for open-source agent orchestration and an AI plugin system in Python. Unlike LangChain, CrewAI, AutoGen, and Semantic Kernel, OpenClaw prioritizes modularity."* Project URLs: `Homepage: cmdop.com`, `Repository: github.com/commandoperator/cmdop-sdk`.
 
 ---
@@ -59,7 +59,7 @@ This file is the append-only record of external sources cited in project decisio
 - **URL:** https://cmdop.com
 - **Retrieved:** 2026-04-24
 - **Type:** Web docs
-- **Key finding:** CMDOP is an infrastructure-management product ("AI agent that runs your servers") for server access, log analysis, deployment automation. Operates as a cloud-relay system: `Your Code ── Cloud Relay ── Agent (on server)`. Contains zero references to `openclaw.ai` or the `openclaw/openclaw` GitHub project. This page corroborates that PyPI `openclaw` (R-004) belongs to a project ecosystem entirely separate from Intel's linked target (R-002).
+- **Key finding:** CMDOP is an infrastructure-management product ("AI agent that runs your servers") for server access, log analysis, deployment automation. Operates as a cloud-relay system: `Your Code ── Cloud Relay ── Agent (on server)`. Contains zero references to `openclaw.ai` or the `openclaw/openclaw` GitHub project. This page corroborates that PyPI `openclaw` (R-004) belongs to a project ecosystem entirely separate from the project's linked target (R-002).
 - **Relevant quote:** Homepage tagline: *"Your OS. Online."* Product description: *"Full access to your machines from anywhere. Not files — the whole system."*
 
 ---
@@ -149,7 +149,7 @@ This file is the append-only record of external sources cited in project decisio
 - **URL:** https://www.zdnet.com/article/how-much-ram-pc-mac-2026/
 - **Retrieved:** 2026-04-24 (verbatim text supplied by the user; Claude Code's WebFetch is blocked from `zdnet.com`)
 - **Type:** Web article
-- **Key finding:** Establishes 16 GB as the current consumer-PC/laptop RAM standard for 2026, used as the reference target for our "consumer laptop, no GPU" deployment ceiling per the Intel brief's hardware assumption. Used to anchor D-012's context-size budget calculation: if 16 GB is the target consumer system, our model + KV cache + workspace + Docker container must fit comfortably within that ceiling, leaving headroom for the OS and typical user processes (browser, IDE, etc.). This grounds the context-window choice in real-world deployment expectations rather than the developer's local hardware (a 64 GB workstation in this case).
+- **Key finding:** Establishes 16 GB as the current consumer-PC/laptop RAM standard for 2026, used as the reference target for our "consumer laptop, no GPU" deployment ceiling assumed for this project. Used to anchor D-012's context-size budget calculation: if 16 GB is the target consumer system, our model + KV cache + workspace + Docker container must fit comfortably within that ceiling, leaving headroom for the OS and typical user processes (browser, IDE, etc.). This grounds the context-window choice in real-world deployment expectations rather than the developer's local hardware (a 64 GB workstation in this case).
 - **Relevant quote:** ZDNET's key takeaways (verbatim, transcribed by the user): *"RAM allows computers to run fast and optimally. 16GB is now the standard for PCs and laptops. Heavy users may need more RAM. Know when to upgrade."*
 
 ---

@@ -1,6 +1,5 @@
 # Phase 3 Write-Up — Extended Version
 
-**Repository:** [`cbeaulieu-gt/intel-open-claw-agent`](https://github.com/cbeaulieu-gt/intel-open-claw-agent)
 **Author:** Christopher Beaulieu
 **Date:** 2026-04-26
 
